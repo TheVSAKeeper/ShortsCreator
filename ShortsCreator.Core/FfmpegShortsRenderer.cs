@@ -58,11 +58,9 @@ public sealed class FfmpegShortsRenderer(FfmpegTools? tools = null, IToolProcess
             var crop = layer.Crop.Scale(profile.SourceWidth, profile.SourceHeight, actualWidth, actualHeight);
             var box = layer.Layout;
             bool cover = layer.Fit == "cover";
-            string aspectRatio = cover ? "increase" : "decrease";
             graph.Append(CultureInfo.InvariantCulture,
-                $"[source{i}]crop={crop.Width}:{crop.Height}:{crop.X}:{crop.Y}:exact=1,format=yuv444p,scale={box.Width}:{box.Height}:force_original_aspect_ratio={aspectRatio},setsar=1");
-            if (cover)
-                graph.Append(CultureInfo.InvariantCulture, $",crop={box.Width}:{box.Height}:exact=1");
+                $"[source{i}]crop={crop.Width}:{crop.Height}:{crop.X}:{crop.Y}:exact=1,format=yuv444p,");
+            AppendFit(graph, crop, box, cover);
             if (layer.Vignette)
                 graph.Append(",vignette=angle=PI/5:mode=forward");
             if (layer.BorderWidth > 0)
@@ -87,6 +85,31 @@ public sealed class FfmpegShortsRenderer(FfmpegTools? tools = null, IToolProcess
         if (includeAss)
             graph.Append("ass=shorts.ass,");
         return graph.Append($"format={pixelFormat}[shorts]").ToString();
+    }
+
+    private static void AppendFit(StringBuilder graph, VideoRect crop, VideoRect box, bool cover)
+    {
+        int widthAtHeight = (int)Math.Round(box.Height * (double)crop.Width / crop.Height, MidpointRounding.AwayFromZero);
+        int heightAtWidth = (int)Math.Round(box.Width * (double)crop.Height / crop.Width, MidpointRounding.AwayFromZero);
+        if (!cover && (widthAtHeight == 0 || heightAtWidth == 0))
+        {
+            graph.Append(CultureInfo.InvariantCulture,
+                $"scale={Math.Clamp(widthAtHeight, 1, box.Width)}:{Math.Clamp(heightAtWidth, 1, box.Height)},setsar=1");
+            return;
+        }
+        if (cover && Math.Max(widthAtHeight, heightAtWidth) > ShortsProfile.MaximumDimension)
+        {
+            int width = Math.Clamp((int)Math.Round(crop.Height * (double)box.Width / box.Height), 1, crop.Width);
+            int height = Math.Clamp((int)Math.Round(crop.Width * (double)box.Height / box.Width), 1, crop.Height);
+            graph.Append(CultureInfo.InvariantCulture,
+                $"crop={width}:{height}:exact=1,scale={box.Width}:{box.Height},setsar=1");
+            return;
+        }
+        string aspectRatio = cover ? "increase" : "decrease";
+        graph.Append(CultureInfo.InvariantCulture,
+            $"scale={box.Width}:{box.Height}:force_original_aspect_ratio={aspectRatio},setsar=1");
+        if (cover)
+            graph.Append(CultureInfo.InvariantCulture, $",crop={box.Width}:{box.Height}:exact=1");
     }
 
     public async Task RenderAsync(string inputPath, string outputPath, MediaInfo media, ShortsProfile profile,

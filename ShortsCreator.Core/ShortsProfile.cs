@@ -2,6 +2,8 @@
 
 public sealed record ShortsProfile
 {
+    internal const int MaximumDimension = 7680;
+
     public required int SchemaVersion { get; init; }
     public required string Format { get; init; }
     public required string Name { get; init; }
@@ -60,8 +62,8 @@ public sealed record ShortsProfile
 
     internal static void CheckDimensions(int width, int height)
     {
-        if (width is < 2 or > 7680 || height is < 2 or > 7680)
-            throw new InvalidDataException("Video dimensions must be between 2 and 7680.");
+        if (width is < 2 or > MaximumDimension || height is < 2 or > MaximumDimension)
+            throw new InvalidDataException($"Video dimensions must be between 2 and {MaximumDimension}.");
     }
 }
 

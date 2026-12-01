@@ -27,6 +27,17 @@ public sealed class RenderTests
     }
 
     [Test]
+    [Arguments("contain", "format=yuv444p,scale=2:1,setsar=1")]
+    [Arguments("cover", "format=yuv444p,crop=1:2:exact=1,scale=2:3000,setsar=1")]
+    public async Task ExtremeAspectRatiosAvoidZeroAndOversizedScales(string fit, string filter)
+    {
+        var profile = Fixtures.Profile() with { OutputHeight = 3000, Layers = [
+            Fixtures.Layer("wide") with { Fit = fit, Crop = new(0, 0, 200, 2), Layout = new(0, 0, 2, 3000) }] };
+        var graph = FfmpegShortsRenderer.BuildFilterComplex(profile, 1920, 1080);
+        await Assert.That(graph).Contains(filter);
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task AssClipsWordTimingsAndTreatsTextAsData(bool emoji)
