@@ -1,6 +1,7 @@
-﻿# /// script
+﻿
+# /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@e9bbf2e773eedd217c6f0d3b89b9728c41332b7d"]
+# dependencies = ["gigaam[torch] @ https://github.com/salute-developers/GigaAM/archive/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d.tar.gz"]
 # ///
 
 import argparse

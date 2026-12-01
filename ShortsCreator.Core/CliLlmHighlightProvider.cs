@@ -78,12 +78,15 @@ public sealed class CliLlmHighlightProvider(HighlightCliInstallation? installati
         {
             case HighlightCli.Codex:
                 return new(executable, ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
+                    "--ignore-user-config", "--ignore-rules",
                     "-c", "approval_policy='never'", "-c", "features.shell_tool=false",
-                    "-c", "project_doc_max_bytes=0", "-c", "mcp_servers={}", "-"], directory, prompt);
+                    "-c", "features.hooks=false", "-c", "features.multi_agent=false", "-c", "web_search='disabled'",
+                    "-c", "project_doc_max_bytes=0", "-"], directory, prompt);
             case HighlightCli.Claude:
                 File.WriteAllText(Path.Combine(directory, "mcp.json"), """{"mcpServers":{}}""");
-                return new(executable, ["--print", "--output-format", "json", "--tools", "", "--strict-mcp-config",
-                    "--mcp-config", "mcp.json", "--disable-slash-commands", "--setting-sources", "user"], directory, prompt);
+                return new(executable, ["--print", "--output-format", "json", "--permission-mode", "dontAsk",
+                    "--tools", "", "--strict-mcp-config", "--mcp-config", "mcp.json",
+                    "--disable-slash-commands", "--setting-sources", ""], directory, prompt);
             case HighlightCli.OpenCode:
                 var config = Path.Combine(directory, "opencode.json");
                 File.WriteAllText(config, """

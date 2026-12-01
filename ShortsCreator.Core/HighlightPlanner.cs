@@ -6,7 +6,7 @@ public sealed record HighlightOptions(int Count = 5, double Length = 35, double 
 {
     internal void Validate()
     {
-        if (Count < 1 || !double.IsFinite(Length) || Length <= 0.01 || !double.IsFinite(PreRoll)
+        if (Count < 1 || !double.IsFinite(Length) || Length <= 0 || !double.IsFinite(PreRoll)
             || PreRoll < 0 || PreRoll >= Length)
             throw new ArgumentOutOfRangeException(nameof(HighlightOptions));
     }

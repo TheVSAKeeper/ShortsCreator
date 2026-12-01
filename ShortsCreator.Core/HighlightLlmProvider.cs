@@ -1,6 +1,8 @@
 ﻿using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ShortsCreator.Core;
 
@@ -41,6 +43,16 @@ public sealed class OpenAiCompatibleLlmProvider
 
 internal static class HighlightPrompt
 {
+    private static readonly JsonSerializerOptions ResponseOptions = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true,
+        NumberHandling = JsonNumberHandling.Strict
+    };
+    private static readonly JsonSerializerOptions PromptOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public static string Instructions(int count) =>
         $$"""
         Select up to {{count}} distinct moments suitable for engaging short videos.
@@ -54,7 +66,7 @@ internal static class HighlightPrompt
         JsonSerializer.Serialize(transcript.Select((segment, i) => new
         {
             segmentIndex = i, start = segment.Start, end = segment.End, text = segment.Text
-        }));
+        }), PromptOptions);
 
     public static IReadOnlyList<HighlightCandidate> Parse(string? text, int segments, int count)
     {
@@ -67,7 +79,15 @@ internal static class HighlightPrompt
             if (newline >= 0 && newline < text.Length - 3)
                 text = text[(newline + 1)..^3].Trim();
         }
-        var response = JsonSerializer.Deserialize<HighlightResponse>(text, JsonSerializerOptions.Web);
+        HighlightResponse? response;
+        try
+        {
+            response = JsonSerializer.Deserialize<HighlightResponse>(text, ResponseOptions);
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("LLM returned invalid highlight JSON.", exception);
+        }
         if (response?.Highlights is null || response.Highlights.Any(item => item is null
                 || item.SegmentIndex < 0 || item.SegmentIndex >= segments || string.IsNullOrWhiteSpace(item.Title)
                 || item.Score is < 0 or > 100))

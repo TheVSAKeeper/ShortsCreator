@@ -42,6 +42,17 @@ public sealed class ProviderTests
     }
 
     [Test]
+    [Arguments("""{"highlights":[{"score":90,"title":"Без индекса"}]}""")]
+    [Arguments("""{"highlights":[{"segmentIndex":0,"title":"Без оценки"}]}""")]
+    [Arguments("""{"highlights":[{"segmentIndex":"0","score":90,"title":"Неверный тип"}]}""")]
+    public async Task ApiRejectsMissingAndMistypedCandidateFields(string reply)
+    {
+        using var http = new HttpClient(new StubHttp(_ => Task.FromResult(LlmResponse(reply))));
+        await Assert.That(async () => await OpenAiCompatibleLlmProvider.DeepSeek(http, "key")
+            .SelectAsync(Fixtures.Transcript(), 2)).Throws<InvalidDataException>();
+    }
+
+    [Test]
     [Arguments(HighlightCli.Codex, "exec")]
     [Arguments(HighlightCli.Claude, "--print")]
     [Arguments(HighlightCli.OpenCode, "run")]
@@ -101,6 +112,14 @@ public sealed class ProviderTests
         await Assert.That(process.Commands[1].Arguments.Contains("--python")).IsEqualTo(installedPython);
         await Assert.That(process.Commands[1].Arguments.Any(argument => argument.EndsWith("transcribe.py", StringComparison.Ordinal))).IsTrue();
         await Assert.That(transcript.Single().Words!.Single()).IsEqualTo(new TranscriptWord(10.2, 11.3, "Дальше"));
+    }
+
+    [Test]
+    public async Task BundledPythonScriptHasUvMetadata()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Python", "transcribe.py");
+        var source = Encoding.UTF8.GetString(File.ReadAllBytes(path));
+        await Assert.That(source.Split('\n').Any(line => line.TrimEnd('\r') == "# /// script")).IsTrue();
     }
 
     private static HttpResponseMessage LlmResponse(string text) => new(HttpStatusCode.OK)
