@@ -131,7 +131,7 @@ internal static class SceneDrawing
             Trimming = TextTrimming.CharacterEllipsis,
         };
         caption.MaxTextWidth = Math.Max(1, Math.Ceiling(caption.Width));
-        double panelWidth = caption.MaxTextWidth + 2 * padding;
+        double panelWidth = Math.Min(width, caption.MaxTextWidth + 2 * padding);
         double panelHeight = Math.Min(height, caption.Height + 2 * padding);
         double x = style.X ?? (style.Alignment switch
         {

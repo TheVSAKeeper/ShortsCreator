@@ -4,6 +4,8 @@ using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShortsCreator.Wpf.Scenes;
 using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Windows.Media;
 using TUnit.Assertions.Extensions;
 
 namespace ShortsCreator.Wpf.Tests;
@@ -71,5 +73,39 @@ public sealed class EditorStateTests
         await Assert.That(reopened.AutomaticCheckEnabled).IsFalse();
         await Assert.That(reopened.ApplyMode).IsEqualTo(UpdateApplyMode.Automatic);
         await Assert.That(reopened.AllowFrameworkDependentUpdate).IsTrue();
+    }
+
+    [Test]
+    [Arguments(10, 100, 56)]
+    [Arguments(1080, 1920, 2000)]
+    public async Task DrawCaptionClampsPanelWidthForNarrowOrLargeText(int outputWidth, int outputHeight, int pixelSize)
+    {
+        var baseProfile = ShortsProfile.Default("Подпись");
+        var profile = baseProfile with
+        {
+            OutputWidth = outputWidth,
+            OutputHeight = outputHeight,
+            Caption = baseProfile.Caption with { Visible = true, PixelSize = pixelSize },
+        };
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var visual = new DrawingVisual();
+                using var dc = visual.RenderOpen();
+                SceneDrawing.DrawCaption(dc, profile, "Широкий текст подписи");
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        await Assert.That(failure).IsNull();
     }
 }
