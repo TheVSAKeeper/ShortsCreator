@@ -90,6 +90,38 @@ public sealed class ProviderTests
     }
 
     [Test]
+    public async Task DetectionChoosesRunnableShimForCurrentPlatform()
+    {
+        using var first = new TempDirectory();
+        using var second = new TempDirectory();
+        var posix = first.File("codex");
+        var windows = second.File("codex.cmd");
+        File.WriteAllText(posix, "#!/bin/sh\n");
+        File.WriteAllText(windows, "@echo off\r\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(posix, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        var selected = CliLlmHighlightProvider.DetectAvailable([first.Path, second.Path]).Single();
+        await Assert.That(selected.Executable).IsEqualTo(OperatingSystem.IsWindows() ? windows : posix);
+    }
+
+    [Test]
+    [Arguments(".cmd")]
+    [Arguments(".bat")]
+    public async Task WindowsShimReceivesEmptyArgument(string extension)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        var shim = temp.File("shim & args" + extension);
+        File.WriteAllText(shim, "@echo off\r\necho %1\r\necho [%~1]\r\necho [%~2]\r\n");
+        var result = await new ToolProcess().RunAsync(new(shim, ["", "tail"], temp.Path), default);
+        string[] lines = result.OutputOrThrow("shim").Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        await Assert.That(string.Join('|', lines)).IsEqualTo("\"\"|[]|[tail]");
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task GigaAmUsesUvAndReadsTimedTranscript(bool installedPython)

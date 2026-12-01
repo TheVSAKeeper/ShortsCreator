@@ -77,6 +77,11 @@ public sealed class ToolProcess : IToolProcess
         var tokens = new List<string>();
         foreach (var value in new[] { command.Executable }.Concat(command.Arguments))
         {
+            if (value.Length == 0)
+            {
+                tokens.Add("\"\"");
+                continue;
+            }
             if (value.IndexOfAny(['"', '\r', '\n', '\0']) >= 0)
                 throw new ArgumentException("Command shim arguments cannot contain quotes or line breaks.");
             string key = $"SHORTS_SHIM_ARG_{tokens.Count}";

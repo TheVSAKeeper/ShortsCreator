@@ -37,7 +37,7 @@ public sealed class CliLlmHighlightProvider(HighlightCliInstallation? installati
     {
         var paths = directories.Select(directory => directory.Trim().Trim('"'))
             .Where(Path.IsPathFullyQualified).Distinct().ToArray();
-        string[] extensions = OperatingSystem.IsWindows() ? [".exe", ".cmd", ".bat", ""] : [""];
+        string[] extensions = OperatingSystem.IsWindows() ? [".exe", ".cmd", ".bat"] : [""];
         var result = new List<HighlightCliInstallation>();
         foreach (var kind in new[] { HighlightCli.Codex, HighlightCli.Claude, HighlightCli.OpenCode, HighlightCli.Agy })
         {
