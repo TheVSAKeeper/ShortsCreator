@@ -40,6 +40,18 @@ public sealed class RenderTests
     [Test]
     [Arguments(true)]
     [Arguments(false)]
+    public async Task HiddenLayersLeaveRenderableCanvas(bool ass)
+    {
+        var profile = Fixtures.Profile() with { Layers = [Fixtures.Layer("hidden") with { Visible = false }] };
+        var graph = FfmpegShortsRenderer.BuildFilterComplex(profile, 1920, 1080, includeAss: ass);
+        await Assert.That(graph).StartsWith("[0:V:0]setpts=PTS-STARTPTS,setsar=1,scale=1080:1920");
+        await Assert.That(graph.Contains("split=")).IsFalse();
+        await Assert.That(graph.Contains("ass=shorts.ass")).IsEqualTo(ass);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
     public async Task AssClipsWordTimingsAndTreatsTextAsData(bool emoji)
     {
         var profile = Fixtures.Profile() with { Subtitles = new() { EmojiEnabled = emoji, FontSize = 50, MarginV = 200 } };

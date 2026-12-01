@@ -37,10 +37,10 @@ public sealed class FfmpegShortsRenderer(FfmpegTools? tools = null, IToolProcess
         profile.Validate();
         ShortsProfile.CheckDimensions(actualWidth, actualHeight);
         var layers = profile.Layers.Where(layer => layer.Visible).ToArray();
-        var graph = new StringBuilder("[0:V:0]setpts=PTS-STARTPTS,setsar=1");
+        var graph = new StringBuilder("[0:V:0]setpts=PTS-STARTPTS,setsar=1,");
         if (layers.Length > 0)
         {
-            graph.Append(CultureInfo.InvariantCulture, $",split={layers.Length + 1}[base]");
+            graph.Append(CultureInfo.InvariantCulture, $"split={layers.Length + 1}[base]");
             for (var i = 0; i < layers.Length; i++)
                 graph.Append(CultureInfo.InvariantCulture, $"[source{i}]");
             graph.Append(";[base]");

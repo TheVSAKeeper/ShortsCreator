@@ -6,6 +6,7 @@ public static class LegacySceneMigration
 {
     private static readonly (string Id, string Name)[] Preset =
         [("game", "Игра"), ("camera", "Камера"), ("health", "Здоровье"), ("inventory", "Инвентарь")];
+    private static readonly int CaptionHidden = 1 << Preset.Length;
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShortsStudio", "scenes.json");
@@ -29,7 +30,7 @@ public static class LegacySceneMigration
                 SchemaVersion = 1, Format = "shorts-profile", Name = scene.Name,
                 SourceWidth = scene.SourceWidth, SourceHeight = scene.SourceHeight,
                 OutputWidth = 1080, OutputHeight = 1920,
-                Caption = new() { X = scene.CaptionX, Y = scene.CaptionY },
+                Caption = new() { X = scene.CaptionX, Y = scene.CaptionY, Visible = (scene.HiddenLayers & CaptionHidden) == 0 },
                 Layers = Preset.Select((preset, i) => new ShortsLayer
                 {
                     Id = preset.Id, Name = preset.Name, Crop = scene.Crops[i], Layout = scene.Layout[i],
@@ -55,7 +56,7 @@ public static class LegacySceneMigration
                 || !profile.Layers.Select(layer => layer.Id).SequenceEqual(Preset.Select(layer => layer.Id))
                 || !names.Add(profile.Name))
                 throw new InvalidDataException("Legacy scenes require unique names and the original four layers in order.");
-            int hidden = 0;
+            int hidden = profile.Caption.Visible ? 0 : CaptionHidden;
             for (int i = 0; i < Preset.Length; i++)
                 if (!profile.Layers[i].Visible)
                     hidden |= 1 << i;

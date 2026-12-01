@@ -7,8 +7,8 @@ public sealed class ProfileTests
 {
     [Test]
     [Arguments(0, 60)]
-    [Arguments(4, null)]
-    [Arguments(15, 350)]
+    [Arguments(20, null)]
+    [Arguments(31, 350)]
     public async Task LegacyScenesRoundTrip(int hidden, int? captionY)
     {
         using var temp = new TempDirectory();
@@ -32,6 +32,7 @@ public sealed class ProfileTests
         }
         await Assert.That(profile.Caption.X).IsEqualTo(41);
         await Assert.That(profile.Caption.Y).IsEqualTo(captionY);
+        await Assert.That(profile.Caption.Visible).IsEqualTo((hidden & 16) == 0);
         string path = temp.File("scenes.json");
         LegacySceneMigration.Export(path, [profile]);
         var again = LegacySceneMigration.Import(path).Single();
