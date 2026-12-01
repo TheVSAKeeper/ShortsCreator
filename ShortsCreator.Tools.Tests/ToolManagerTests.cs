@@ -137,6 +137,37 @@ public sealed class ToolManagerTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancellationWinsOverLateIoOrProcessExitError(bool duringReleaseCheck)
+    {
+        using var fixture = new Fixture();
+        await fixture.Manager.InstallAsync("ffmpeg");
+        using var cancellation = new CancellationTokenSource();
+        if (duringReleaseCheck)
+        {
+            fixture.BeforeRequest = () =>
+            {
+                cancellation.Cancel();
+                throw new HttpRequestException("request closed");
+            };
+        }
+        else
+        {
+            fixture.BeforeProcess = () =>
+            {
+                cancellation.Cancel();
+                throw new System.ComponentModel.Win32Exception(5);
+            };
+        }
+
+        await Assert.That(async () => await (duringReleaseCheck
+                ? fixture.Manager.CheckAsync(cancellation.Token)
+                : fixture.Manager.GetDiagnosticsAsync(cancellation.Token)))
+            .Throws<OperationCanceledException>();
+    }
+
+    [Test]
     public async Task GigaAmUsesManagedPythonAndPortableFfmpeg()
     {
         using var fixture = new Fixture();
@@ -147,6 +178,7 @@ public sealed class ToolManagerTests
         await Assert.That(result.ExecutablePath!).StartsWith(result.InstallationDirectory);
         await Assert.That(launch.FileName).IsEqualTo(result.ExecutablePath);
         await Assert.That(launch.ArgumentList[1]).IsEqualTo("path with spaces.wav");
+        await Assert.That(launch.Environment["PYTHONNOUSERSITE"]).IsEqualTo("1");
         await Assert.That(launch.Environment["PATH"]!).StartsWith(
             Path.Combine(fixture.Manager.ToolsDirectory, "ffmpeg", "ffmpeg-release", "bin") + Path.PathSeparator);
         await Assert.That(fixture.Processes.Any(call => call.Arguments.Contains("--no-bin")
@@ -164,6 +196,56 @@ public sealed class ToolManagerTests
         await Assert.That(result.Health).IsEqualTo(ToolHealth.Missing);
         await Assert.That(result.ExecutablePath).IsNull();
         await Assert.That(result.Diagnostic!).Contains("gigaam import failed");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task GigaAmActionsRepairMissingFfmpegWithoutReinstallingPython(bool update)
+    {
+        using var fixture = new Fixture();
+        var initial = await fixture.Manager.InstallAsync("gigaam-env");
+        await Assert.That(initial.Succeeded).IsTrue();
+        Directory.Delete(Path.Combine(fixture.Manager.ToolsDirectory, "ffmpeg"), recursive: true);
+
+        var result = await (update ? fixture.Manager.UpdateAsync("gigaam-env") : fixture.Manager.InstallAsync("gigaam-env"));
+
+        await Assert.That(result.Succeeded).IsTrue();
+        await Assert.That(result.ExecutablePath).IsEqualTo(initial.ExecutablePath);
+        await Assert.That(fixture.Processes.Count(call => call.Arguments.Contains("--no-bin"))).IsEqualTo(1);
+        await Assert.That(fixture.Manager.CreateGigaAmStartInfo([]).FileName).IsEqualTo(initial.ExecutablePath);
+    }
+
+    [Test]
+    [Arguments("3.0.24")]
+    [Arguments("3.0.17.4")]
+    public async Task VlcReleaseCheckAcceptsWindowsArchiveVersions(string version)
+    {
+        using var fixture = new Fixture { VlcVersion = version };
+        var catalog = await fixture.Manager.CheckAsync();
+        var status = catalog.Tools.Single(tool => tool.Tool.Id == "vlc");
+
+        await Assert.That(status.Succeeded).IsTrue();
+        await Assert.That(status.LatestVersion).IsEqualTo(version);
+        await Assert.That(fixture.Requests.Any(uri =>
+            uri.AbsolutePath.EndsWith($"/{version}/win64/vlc-{version}-win64.zip.sha256"))).IsTrue();
+    }
+
+    [Test]
+    public async Task PythonIsolationRemovesInheritedSettings()
+    {
+        var startInfo = new System.Diagnostics.ProcessStartInfo();
+        startInfo.Environment["PYTHONHOME"] = "foreign-python";
+        startInfo.Environment["PYTHONPATH"] = "foreign-packages";
+        startInfo.Environment["PYTHONUSERBASE"] = "foreign-site";
+        startInfo.Environment["PYTHONSTARTUP"] = "startup.py";
+
+        ToolProcessRunner.IsolatePython(startInfo);
+
+        await Assert.That(startInfo.Environment.Keys.Where(key =>
+            key.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase)).ToArray())
+            .IsEquivalentTo(["PYTHONNOUSERSITE"]);
+        await Assert.That(startInfo.Environment["PYTHONNOUSERSITE"]).IsEqualTo("1");
     }
 
     [Test]
@@ -211,16 +293,20 @@ public sealed class ToolManagerTests
         public string Root { get; } = Directory.CreateTempSubdirectory("shortscreator-tools-tests-").FullName;
         public ToolManager Manager { get; }
         public string Latest { get; set; } = "1.0.0";
+        public string VlcVersion { get; set; } = "3.0.24";
         public byte[]? Archive { get; set; }
         public bool BadChecksum { get; set; }
         public bool Offline { get; set; }
         public bool OfflineDownload { get; set; }
         public bool FailPythonImport { get; set; }
+        public Action? BeforeRequest { get; set; }
+        public Action? BeforeProcess { get; set; }
         public System.Collections.Concurrent.ConcurrentQueue<Uri> Requests { get; } = new();
         public List<(IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string>? Environment)> Processes { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            BeforeRequest?.Invoke();
             token.ThrowIfCancellationRequested();
             var uri = request.RequestUri!;
             Requests.Enqueue(uri);
@@ -237,7 +323,7 @@ public sealed class ToolManagerTests
             {
                 "test.invalid" => new ByteArrayContent(package),
                 "downloads.videolan.org" when uri.AbsolutePath.EndsWith(".sha256") => new StringContent(checksum),
-                "downloads.videolan.org" => new StringContent("<a href=\"vlc-3.0.24-win64.zip\">ZIP</a>"),
+                "downloads.videolan.org" => new StringContent($"<a href=\"vlc-{VlcVersion}-win64.zip\">ZIP</a>"),
                 _ when uri.AbsolutePath.EndsWith("/commits/main") =>
                     new StringContent(JsonSerializer.Serialize(new { sha = Revision })),
                 _ => new StringContent(JsonSerializer.Serialize(new
@@ -260,6 +346,7 @@ public sealed class ToolManagerTests
         private Task<string> RunAsync(string executable, string directory, IReadOnlyList<string> arguments,
             IReadOnlyDictionary<string, string>? environment, CancellationToken token)
         {
+            BeforeProcess?.Invoke();
             token.ThrowIfCancellationRequested();
             Processes.Add((arguments, environment));
             if (arguments.Contains("--no-bin"))

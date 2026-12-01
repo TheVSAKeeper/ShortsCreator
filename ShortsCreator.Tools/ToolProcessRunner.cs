@@ -28,6 +28,7 @@ internal static class ToolProcessRunner
 
         if (environment is not null)
         {
+            IsolatePython(startInfo);
             foreach (var key in startInfo.Environment.Keys.Where(key =>
                 key.StartsWith("UV_", StringComparison.OrdinalIgnoreCase)).ToArray())
             {
@@ -55,7 +56,8 @@ internal static class ToolProcessRunner
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync(CancellationToken.None);
             }
-            catch (InvalidOperationException) when (process.HasExited)
+            catch (Exception error) when ((error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                && process.HasExited)
             {
             }
 
@@ -69,5 +71,16 @@ internal static class ToolProcessRunner
         }
 
         return (string.IsNullOrWhiteSpace(stdout.Result) ? stderr.Result : stdout.Result).Trim();
+    }
+
+    public static void IsolatePython(ProcessStartInfo startInfo)
+    {
+        foreach (var key in startInfo.Environment.Keys.Where(key =>
+            key.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            startInfo.Environment.Remove(key);
+        }
+
+        startInfo.Environment["PYTHONNOUSERSITE"] = "1";
     }
 }

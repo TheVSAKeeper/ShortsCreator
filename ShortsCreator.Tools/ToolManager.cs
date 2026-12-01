@@ -59,8 +59,7 @@ public sealed class ToolManager
 
         startInfo.Environment.TryGetValue("PATH", out var path);
         startInfo.Environment["PATH"] = Path.GetDirectoryName(ffmpeg) + Path.PathSeparator + path;
-        startInfo.Environment.Remove("PYTHONHOME");
-        startInfo.Environment.Remove("PYTHONPATH");
+        ToolProcessRunner.IsolatePython(startInfo);
         return startInfo;
     }
 
@@ -84,8 +83,9 @@ public sealed class ToolManager
             var release = await _releases.GetLatestAsync(tool, token);
             return WithRelease(status, release);
         }
-        catch (Exception error) when (IsOperationFailure(error, token))
+        catch (Exception error) when (IsOperationFailure(error))
         {
+            token.ThrowIfCancellationRequested();
             return WithError(status, "Не удалось проверить обновление", error);
         }
     }
@@ -106,8 +106,9 @@ public sealed class ToolManager
             var version = await _versions.DetectAsync(tool, directory, executable, token);
             return new(tool, ToolHealth.Ready, directory, executable, companion, version);
         }
-        catch (Exception error) when (IsOperationFailure(error, token))
+        catch (Exception error) when (IsOperationFailure(error))
         {
+            token.ThrowIfCancellationRequested();
             return WithError(incomplete, "Установка неполная или повреждена", error);
         }
     }
@@ -116,13 +117,18 @@ public sealed class ToolManager
         CancellationToken token)
     {
         var status = await InspectLocalAsync(tool, token);
-        if (!update && status.Health == ToolHealth.Ready)
-        {
-            return status;
-        }
-
         try
         {
+            if (tool == WellKnownShortsTools.GigaAm)
+            {
+                await EnsureDependencyAsync(WellKnownShortsTools.FFmpeg, progress, token);
+            }
+
+            if (!update && status.Health == ToolHealth.Ready)
+            {
+                return status;
+            }
+
             progress?.Report(ToolPhase.CheckingRelease);
             var release = await _releases.GetLatestAsync(tool, token);
             status = WithRelease(status, release);
@@ -131,36 +137,29 @@ public sealed class ToolManager
                 return status;
             }
 
-            string? uvPath = null;
-            if (tool == WellKnownShortsTools.GigaAm)
-            {
-                foreach (var dependency in new[] { WellKnownShortsTools.Uv, WellKnownShortsTools.FFmpeg })
-                {
-                    var result = await ApplyAsync(dependency, update: false, progress, token);
-                    if (result.Health != ToolHealth.Ready)
-                    {
-                        throw new InvalidDataException(
-                            $"Не удалось подготовить {dependency.DisplayName}. {result.Diagnostic}");
-                    }
-
-                    if (dependency == WellKnownShortsTools.Uv)
-                    {
-                        uvPath = result.ExecutablePath;
-                    }
-                }
-            }
-
+            var uvPath = tool == WellKnownShortsTools.GigaAm
+                ? await EnsureDependencyAsync(WellKnownShortsTools.Uv, progress, token)
+                : null;
             var destination = Path.Combine(ToolsDirectory, tool.Id);
             await _installer.InstallAsync(tool, release, destination, uvPath, progress, token);
             var (executable, companion) = ToolInstaller.FindExecutables(tool, destination);
             return new(tool, ToolHealth.Ready, destination, executable, companion, release.Version, release.Version);
         }
-        catch (Exception error) when (IsOperationFailure(error, token))
+        catch (Exception error) when (IsOperationFailure(error))
         {
+            token.ThrowIfCancellationRequested();
             var current = await InspectLocalAsync(tool, token);
             return WithError(current with { LatestVersion = status.LatestVersion, UpdateAvailable = status.UpdateAvailable },
                 "Не удалось установить инструмент", error);
         }
+    }
+
+    private async Task<string> EnsureDependencyAsync(ToolDescriptor dependency, IProgress<ToolPhase>? progress,
+        CancellationToken token)
+    {
+        var result = await ApplyAsync(dependency, update: false, progress, token);
+        return result.ExecutablePath ?? throw new InvalidDataException(
+            $"Не удалось подготовить {dependency.DisplayName}. {result.Diagnostic}");
     }
 
     private string GetInstallationDirectory(ToolDescriptor tool)
@@ -187,10 +186,10 @@ public sealed class ToolManager
             .OfType<string>()),
     };
 
-    private static bool IsOperationFailure(Exception error, CancellationToken token) =>
+    private static bool IsOperationFailure(Exception error) =>
         error is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException
             or Win32Exception or JsonException or KeyNotFoundException or InvalidOperationException
-        || error is OperationCanceledException && !token.IsCancellationRequested;
+            or OperationCanceledException;
 
     private async Task<T> SerializeAsync<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token)
     {

@@ -111,6 +111,6 @@ internal sealed partial class ToolReleaseSource(HttpClient http)
             ? value
             : throw new InvalidDataException("Некорректная контрольная сумма SHA-256.");
 
-    [GeneratedRegex(@"vlc-(\d+\.\d+\.\d+)-win64\.zip(?=[""'])", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"vlc-(\d+\.\d+\.\d+(?:\.\d+)?)-win64\.zip(?=[""'])", RegexOptions.CultureInvariant)]
     private static partial Regex VlcArchive();
 }

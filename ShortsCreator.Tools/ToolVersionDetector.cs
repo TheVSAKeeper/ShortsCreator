@@ -24,7 +24,7 @@ internal sealed partial class ToolVersionDetector(RunToolProcess run)
         }
 
         var output = tool == WellKnownShortsTools.Vlc
-            ? FileVersionInfo.GetVersionInfo(executable).ProductVersion ?? ""
+            ? FileVersionInfo.GetVersionInfo(executable).FileVersion ?? ""
             : await run(executable, directory, [tool == WellKnownShortsTools.FFmpeg ? "-version" : "--version"], null, token);
 
         var match = NumberedVersion().Match(output);

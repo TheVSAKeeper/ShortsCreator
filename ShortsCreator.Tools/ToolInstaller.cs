@@ -60,6 +60,11 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
 
     public static (string Executable, string? Companion) FindExecutables(ToolDescriptor tool, string directory)
     {
+        if (!Directory.Exists(directory))
+        {
+            throw new InvalidDataException($"Не найден каталог установки {tool.DisplayName}.");
+        }
+
         string? executable;
         if (tool == WellKnownShortsTools.GigaAm)
         {
