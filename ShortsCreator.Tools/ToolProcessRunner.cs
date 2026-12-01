@@ -45,22 +45,15 @@ internal static class ToolProcessRunner
             ?? throw new IOException("Не удалось запустить инструмент.");
         var stdout = process.StandardOutput.ReadToEndAsync(token);
         var stderr = process.StandardError.ReadToEndAsync(token);
+        var output = Task.WhenAll(stdout, stderr);
         try
         {
-            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(token));
+            await process.WaitForExitAsync(token);
+            await output.WaitAsync(token);
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync(CancellationToken.None);
-            }
-            catch (Exception error) when ((error is InvalidOperationException or System.ComponentModel.Win32Exception)
-                && process.HasExited)
-            {
-            }
-
+            await StopAsync(process, token);
             throw;
         }
 
@@ -71,6 +64,33 @@ internal static class ToolProcessRunner
         }
 
         return (string.IsNullOrWhiteSpace(stdout.Result) ? stderr.Result : stdout.Result).Trim();
+    }
+
+    private static async Task StopAsync(Process process, CancellationToken token)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception error) when (error is AggregateException or System.ComponentModel.Win32Exception)
+                {
+                    process.Kill();
+                }
+            }
+
+            await process.WaitForExitAsync(CancellationToken.None);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            if (!process.HasExited)
+            {
+                throw new OperationCanceledException("Не удалось остановить дочерний процесс.", error, token);
+            }
+        }
     }
 
     public static void IsolatePython(ProcessStartInfo startInfo)
