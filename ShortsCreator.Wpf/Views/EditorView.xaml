@@ -1,0 +1,223 @@
+﻿<UserControl x:Class="ShortsCreator.Wpf.Views.EditorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:ShortsCreator.Wpf.Views"
+             Loaded="OnLoaded" Unloaded="OnUnloaded" PreviewKeyDown="OnEditorKey">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
+        <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Margin" Value="0,0,6,6" />
+        </Style>
+        <Style x:Key="Field" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinWidth" Value="75" />
+            <Setter Property="Margin" Value="0,0,6,4" />
+        </Style>
+        <Style x:Key="GroupTitle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,10,0,3" />
+        </Style>
+    </UserControl.Resources>
+    <Grid Margin="14,6,14,10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <WrapPanel>
+                <Button Content="Открыть видео…" Command="{Binding OpenVideoCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Новая сцена" Command="{Binding NewSceneCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Импорт профиля…" Command="{Binding ImportProfileCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Сцены WinForms…" Command="{Binding ImportLegacyCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Экспорт профиля…" Command="{Binding ExportProfileCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Отменить" Command="{Binding UndoCommand}" ToolTip="Отменить правку (Ctrl+Z)" Style="{StaticResource ToolButton}" />
+                <Button Content="Повторить" Command="{Binding RedoCommand}" ToolTip="Повторить правку (Ctrl+Y)" Style="{StaticResource ToolButton}" />
+            </WrapPanel>
+            <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                <Label DockPanel.Dock="Left" Content="Сцена" Target="{Binding ElementName=SavedScenePicker}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                <Button DockPanel.Dock="Right" Content="Открыть сцену" Command="{Binding LoadSceneCommand}" Margin="6,0,0,0" />
+                <Button DockPanel.Dock="Right" Content="Сохранить сцену" Command="{Binding SaveSceneCommand}" Margin="6,0,0,0" />
+                <ComboBox x:Name="SavedScenePicker" ItemsSource="{Binding SavedScenes}" SelectedItem="{Binding SelectedScene}"
+                          DisplayMemberPath="Name" AutomationProperties.Name="Сохранённые сцены" />
+            </DockPanel>
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="190" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="370" MinWidth="300" />
+            </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Bg.Surface}" Padding="8" Margin="0,0,1,0">
+                <Viewbox Stretch="Uniform">
+                    <local:SceneSurface x:Name="Preview" Focusable="True" Cursor="Cross"
+                                        AutomationProperties.Name="Предпросмотр клипа. Стрелки перемещают выбранный слой."
+                                        Width="{Binding Profile.OutputWidth}" Height="{Binding Profile.OutputHeight}"
+                                        MouseLeftButtonDown="OnPreviewDown" MouseMove="OnPreviewMove"
+                                        MouseLeftButtonUp="OnPreviewUp" LostMouseCapture="OnPreviewCaptureLost" />
+                </Viewbox>
+            </Border>
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                          AutomationProperties.Name="Ширина панели правок" />
+            <TabControl Grid.Column="2" x:Name="Inspector" AutomationProperties.Name="Параметры сцены">
+                <TabItem Header="Слои">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="10">
+                            <ListBox ItemsSource="{Binding LayerNames}" SelectedIndex="{Binding SelectedLayer}"
+                                     MaxHeight="168" AutomationProperties.Name="Слои в порядке от нижнего к верхнему" />
+                            <WrapPanel Margin="0,6,0,0">
+                                <Button Content="Добавить" Click="OnLayerAdd" Style="{StaticResource ToolButton}" />
+                                <Button Content="Удалить" Click="OnLayerRemove" Style="{StaticResource ToolButton}" />
+                                <Button Content="Ниже" Tag="-1" Click="OnLayerOrder"
+                                        AutomationProperties.Name="Переместить слой ниже" Style="{StaticResource ToolButton}" />
+                                <Button Content="Выше" Tag="1" Click="OnLayerOrder"
+                                        AutomationProperties.Name="Переместить слой выше" Style="{StaticResource ToolButton}" />
+                            </WrapPanel>
+                            <TextBlock Text="Выбранный слой" Style="{StaticResource GroupTitle}" />
+                            <TextBox x:Name="LayerName" AutomationProperties.Name="Название слоя" Style="{StaticResource Field}" />
+                            <CheckBox x:Name="LayerVisible" Content="Показывать слой" />
+                            <TextBlock Text="Обрезка исходника" Style="{StaticResource GroupTitle}" />
+                            <TextBox x:Name="LayerCrop" AutomationProperties.Name="Обрезка исходника, X, Y, ширина, высота"
+                                     Style="{StaticResource Field}" />
+                            <TextBlock Text="Рамка на выходе" Style="{StaticResource GroupTitle}" />
+                            <TextBox x:Name="LayerLayout" AutomationProperties.Name="Рамка на выходе, X, Y, ширина, высота"
+                                     Style="{StaticResource Field}" />
+                            <TextBlock Text="X, Y, ширина, высота в пикселях" TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" />
+                            <TextBlock Text="Изображение и эффекты" Style="{StaticResource GroupTitle}" />
+                            <ComboBox x:Name="LayerFit" SelectedValuePath="Tag" AutomationProperties.Name="Вписывание слоя" Margin="0,0,6,6">
+                                <ComboBoxItem Content="Вписать целиком" Tag="contain" />
+                                <ComboBoxItem Content="Заполнить рамку" Tag="cover" />
+                            </ComboBox>
+                            <WrapPanel>
+                                <StackPanel>
+                                    <Label Content="Скругление" Target="{Binding ElementName=LayerRadius}" />
+                                    <TextBox x:Name="LayerRadius" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Рамка, px" Target="{Binding ElementName=LayerBorder}" />
+                                    <TextBox x:Name="LayerBorder" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Цвет рамки" Target="{Binding ElementName=LayerBorderColor}" />
+                                    <TextBox x:Name="LayerBorderColor" MinWidth="100" Style="{StaticResource Field}" />
+                                </StackPanel>
+                            </WrapPanel>
+                            <CheckBox x:Name="LayerVignette" Content="Затемнить края" Margin="0,4" />
+                            <Button Content="Применить к слою" Click="OnLayerApply" HorizontalAlignment="Left" Margin="0,6" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Подпись">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="10">
+                            <Label Content="Текст клипа" Target="{Binding ElementName=CaptionText}" />
+                            <TextBox x:Name="CaptionText" Text="{Binding Caption, UpdateSourceTrigger=PropertyChanged}"
+                                     TextWrapping="Wrap" AcceptsReturn="True" MinHeight="64" />
+                            <CheckBox x:Name="CaptionVisible" Content="Показывать подпись" Margin="0,8,0,0" />
+                            <Label Content="Шрифт" Target="{Binding ElementName=CaptionFont}" />
+                            <ComboBox x:Name="CaptionFont" IsEditable="True" Margin="0,0,6,4" />
+                            <WrapPanel>
+                                <StackPanel>
+                                    <Label Content="Размер, px" Target="{Binding ElementName=CaptionSize}" />
+                                    <TextBox x:Name="CaptionSize" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Высота Y" Target="{Binding ElementName=CaptionY}" />
+                                    <TextBox x:Name="CaptionY" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Сдвиг X" Target="{Binding ElementName=CaptionX}" />
+                                    <TextBox x:Name="CaptionX" Style="{StaticResource Field}" ToolTip="Пустое поле оставляет X автоматическим" />
+                                </StackPanel>
+                            </WrapPanel>
+                            <Label Content="Выравнивание" Target="{Binding ElementName=CaptionAlignment}" />
+                            <ComboBox x:Name="CaptionAlignment" SelectedValuePath="Tag" Margin="0,0,6,4">
+                                <ComboBoxItem Content="Слева" Tag="left" />
+                                <ComboBoxItem Content="По центру" Tag="center" />
+                                <ComboBoxItem Content="Справа" Tag="right" />
+                            </ComboBox>
+                            <WrapPanel>
+                                <StackPanel>
+                                    <Label Content="Цвет текста" Target="{Binding ElementName=CaptionColor}" />
+                                    <TextBox x:Name="CaptionColor" MinWidth="100" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Фон текста" Target="{Binding ElementName=CaptionBackground}" />
+                                    <TextBox x:Name="CaptionBackground" MinWidth="100" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Цвет обводки" Target="{Binding ElementName=CaptionOutline}" />
+                                    <TextBox x:Name="CaptionOutline" MinWidth="100" Style="{StaticResource Field}" />
+                                </StackPanel>
+                            </WrapPanel>
+                            <TextBlock Text="Формат цветов #RRGGBB или #RRGGBBAA" TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" />
+                            <Button Content="Применить стиль" Click="OnCaptionApply" HorizontalAlignment="Left" Margin="0,8" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="Профиль">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="10">
+                            <Label Content="Название сцены" Target="{Binding ElementName=SceneName}" />
+                            <TextBox x:Name="SceneName" Style="{StaticResource Field}" />
+                            <Label Content="Категории (по одной на строку)" Target="{Binding ElementName=SceneCategories}" />
+                            <TextBox x:Name="SceneCategories" MinHeight="50" AcceptsReturn="True" Style="{StaticResource Field}" />
+                            <Label Content="Цвет фона кадра" Target="{Binding ElementName=SceneBackground}" />
+                            <TextBox x:Name="SceneBackground" Style="{StaticResource Field}" />
+                            <TextBlock x:Name="FrameSizes" Margin="0,6" TextWrapping="Wrap" />
+                            <TextBlock Text="Параметры субтитров для профиля" Style="{StaticResource GroupTitle}" TextWrapping="Wrap" />
+                            <CheckBox x:Name="SubtitlesEnabled" Content="Включить субтитры" Margin="0,5" />
+                            <CheckBox x:Name="SubtitlesEmoji" Content="Разрешить эмодзи" />
+                            <WrapPanel>
+                                <StackPanel>
+                                    <Label Content="Нижний отступ" Target="{Binding ElementName=SubtitlesMargin}" />
+                                    <TextBox x:Name="SubtitlesMargin" Style="{StaticResource Field}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <Label Content="Размер, px" Target="{Binding ElementName=SubtitlesSize}" />
+                                    <TextBox x:Name="SubtitlesSize" Style="{StaticResource Field}" />
+                                </StackPanel>
+                            </WrapPanel>
+                            <Button Content="Применить к профилю" Click="OnProfileApply" HorizontalAlignment="Left" Margin="0,8" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Margin="0,8,0,0" IsEnabled="{Binding HasVideo}">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="{Binding SourceName}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                <TextBlock DockPanel.Dock="Right" Text="{Binding PositionLabel}" FontWeight="SemiBold" />
+            </DockPanel>
+            <Slider Minimum="0" Maximum="{Binding Duration}" Value="{Binding Position}" IsMoveToPointEnabled="True"
+                    AutomationProperties.Name="Позиция во всей записи" />
+            <Slider Minimum="{Binding ZoomStart}" Maximum="{Binding ZoomEnd}" Value="{Binding Position}" IsMoveToPointEnabled="True"
+                    AutomationProperties.Name="Точная позиция в выбранном интервале" />
+            <WrapPanel>
+                <Button Content="{Binding PlayLabel}" Command="{Binding TogglePlaybackCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Вся запись" Tag="0" Click="OnZoom" Style="{StaticResource ToolButton}" />
+                <Button Content="5 мин" Tag="300" Click="OnZoom" Style="{StaticResource ToolButton}" />
+                <Button Content="30 с" Tag="30" Click="OnZoom" Style="{StaticResource ToolButton}" />
+                <Button Content="10 с" Tag="10" Click="OnZoom" Style="{StaticResource ToolButton}" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Начало" Command="{Binding MarkStartCommand}" Style="{StaticResource ToolButton}" />
+                    <TextBox Text="{Binding ClipStart, UpdateSourceTrigger=PropertyChanged}" MinWidth="108"
+                             AutomationProperties.Name="Время начала клипа" Style="{StaticResource Field}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Конец" Command="{Binding MarkEndCommand}" Style="{StaticResource ToolButton}" />
+                    <TextBox Text="{Binding ClipEnd, UpdateSourceTrigger=PropertyChanged}" MinWidth="108"
+                             AutomationProperties.Name="Время конца клипа" Style="{StaticResource Field}" />
+                </StackPanel>
+                <Button Content="Экспорт MP4…" Command="{Binding ExportVideoCommand}" Style="{StaticResource ToolButton}" />
+                <Button Content="Отменить экспорт" Command="{Binding ExportVideoCancelCommand}" Style="{StaticResource ToolButton}"
+                        Visibility="{Binding ExportVideoCommand.IsRunning, Converter={StaticResource ShowWhenTrue}}" />
+            </WrapPanel>
+        </StackPanel>
+        <TextBlock Grid.Row="3" Text="{Binding Status}" TextWrapping="Wrap" MinHeight="24"
+                   Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+</UserControl>

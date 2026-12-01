@@ -1,0 +1,359 @@
+﻿using KeepShell.Bootstrap;
+using ShortsCreator.Wpf.Scenes;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace ShortsCreator.Wpf.Views;
+
+public partial class EditorView : UserControl, IView<EditorSession>
+{
+    private EditorSession? _session;
+    private Drag? _drag;
+    private bool _restoring;
+
+    private sealed record Drag(ShortsProfile Original, Point Start, int Horizontal, int Vertical);
+
+    public EditorView()
+    {
+        InitializeComponent();
+        CaptionFont.ItemsSource = Fonts.SystemFontFamilies.Select(font => font.Source).Order().ToArray();
+    }
+
+    internal void SelectInspectorTab(int index) => Inspector.SelectedIndex = index;
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not EditorSession session || _session is not null)
+            return;
+        _session = Preview.Session = session;
+        session.PropertyChanged += OnSessionChanged;
+        session.ReadLibrary();
+        RefreshValues();
+        Preview.InvalidateVisual();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        FinishDrag(commit: false);
+        if (_session is not null)
+            _session.PropertyChanged -= OnSessionChanged;
+        _session = Preview.Session = null;
+    }
+
+    private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(EditorSession.Profile) or nameof(EditorSession.SelectedLayer))
+        {
+            if (_drag is null)
+                RefreshValues();
+        }
+        if (e.PropertyName is nameof(EditorSession.Profile) or nameof(EditorSession.SelectedLayer) or
+            nameof(EditorSession.Caption) or nameof(EditorSession.Frame))
+            Preview.InvalidateVisual();
+    }
+
+    private void RefreshValues()
+    {
+        if (_session is not { } session || _restoring)
+            return;
+        _restoring = true;
+        try
+        {
+            var profile = session.Profile;
+            var layer = profile.Layers[Math.Clamp(session.SelectedLayer, 0, profile.Layers.Length - 1)];
+            LayerName.Text = layer.Name;
+            LayerVisible.IsChecked = layer.Visible;
+            LayerCrop.Text = FormatBox(layer.Crop);
+            LayerLayout.Text = FormatBox(layer.Layout);
+            LayerFit.SelectedValue = layer.Fit;
+            LayerRadius.Text = layer.CornerRadius.ToString(CultureInfo.InvariantCulture);
+            LayerBorder.Text = layer.BorderWidth.ToString(CultureInfo.InvariantCulture);
+            LayerBorderColor.Text = layer.BorderColor ?? "";
+            LayerVignette.IsChecked = layer.Vignette;
+
+            var caption = profile.Caption;
+            CaptionVisible.IsChecked = caption.Visible;
+            CaptionFont.Text = caption.FontName;
+            CaptionSize.Text = caption.PixelSize.ToString(CultureInfo.InvariantCulture);
+            CaptionX.Text = caption.X?.ToString(CultureInfo.InvariantCulture) ?? "";
+            CaptionY.Text = caption.Y.ToString(CultureInfo.InvariantCulture);
+            CaptionAlignment.SelectedValue = caption.Alignment;
+            CaptionColor.Text = caption.TextColor;
+            CaptionBackground.Text = caption.BackgroundColor;
+            CaptionOutline.Text = caption.OutlineColor ?? "";
+
+            SceneName.Text = profile.Name;
+            SceneCategories.Text = string.Join(Environment.NewLine, profile.Categories);
+            SceneBackground.Text = profile.BackgroundColor;
+            FrameSizes.Text = $"Исходник {profile.SourceWidth} × {profile.SourceHeight} · Кадр {profile.OutputWidth} × {profile.OutputHeight}";
+            SubtitlesEnabled.IsChecked = profile.Subtitles.Enabled;
+            SubtitlesEmoji.IsChecked = profile.Subtitles.EmojiEnabled;
+            SubtitlesMargin.Text = profile.Subtitles.MarginV.ToString(CultureInfo.InvariantCulture);
+            SubtitlesSize.Text = profile.Subtitles.FontSize.ToString(CultureInfo.InvariantCulture);
+        }
+        finally { _restoring = false; }
+    }
+
+    private void OnLayerApply(object sender, RoutedEventArgs e) => Edit(session =>
+    {
+        var current = session.Profile;
+        int index = Math.Clamp(session.SelectedLayer, 0, current.Layers.Length - 1);
+        var layers = current.Layers.ToArray();
+        layers[index] = layers[index] with
+        {
+            Name = LayerName.Text.Trim(),
+            Visible = LayerVisible.IsChecked == true,
+            Crop = ParseBox(LayerCrop),
+            Layout = ParseBox(LayerLayout),
+            Fit = (string)LayerFit.SelectedValue,
+            CornerRadius = Number(LayerRadius),
+            BorderWidth = Number(LayerBorder),
+            BorderColor = Optional(LayerBorderColor),
+            Vignette = LayerVignette.IsChecked == true,
+        };
+        session.Update(current with { Layers = layers }, index);
+    });
+
+    private void OnLayerAdd(object sender, RoutedEventArgs e) => Edit(session =>
+    {
+        var profile = session.Profile;
+        var fullFrame = new SceneBox(0, 0, profile.SourceWidth, profile.SourceHeight);
+        var layout = new SceneBox(0, 0, Math.Max(2, profile.OutputWidth / 2), Math.Max(2, profile.OutputHeight / 3));
+        var layer = new SceneLayer(Guid.NewGuid().ToString("N"), "Новый слой", true,
+            fullFrame, layout, "contain", 0, 0, null, false);
+        session.Update(profile with { Layers = [.. profile.Layers, layer] }, profile.Layers.Length);
+    });
+
+    private void OnLayerRemove(object sender, RoutedEventArgs e) => Edit(session =>
+    {
+        if (session.Profile.Layers.Length == 1)
+            throw new InvalidDataException("Сохраните хотя бы один слой. Его можно скрыть.");
+        int index = Math.Clamp(session.SelectedLayer, 0, session.Profile.Layers.Length - 1);
+        session.Update(session.Profile with
+        {
+            Layers = session.Profile.Layers.Where((_, layerIndex) => layerIndex != index).ToArray(),
+        }, Math.Min(index, session.Profile.Layers.Length - 2));
+    });
+
+    private void OnLayerOrder(object sender, RoutedEventArgs e) => Edit(session =>
+    {
+        var layers = session.Profile.Layers.ToArray();
+        int index = session.SelectedLayer;
+        int other = index + int.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture);
+        if (index < 0 || other < 0 || other >= layers.Length)
+            return;
+        (layers[index], layers[other]) = (layers[other], layers[index]);
+        session.Update(session.Profile with { Layers = layers }, other);
+    });
+
+    private void OnCaptionApply(object sender, RoutedEventArgs e) => Edit(session =>
+        session.Update(session.Profile with
+        {
+            Caption = new(CaptionVisible.IsChecked == true,
+                string.IsNullOrWhiteSpace(CaptionX.Text) ? null : Number(CaptionX), Number(CaptionY),
+                CaptionFont.Text.Trim(), Number(CaptionSize), (string)CaptionAlignment.SelectedValue,
+                CaptionColor.Text.Trim(), CaptionBackground.Text.Trim(), Optional(CaptionOutline)),
+        }));
+
+    private void OnProfileApply(object sender, RoutedEventArgs e) => Edit(session =>
+        session.Update(session.Profile with
+        {
+            Name = SceneName.Text.Trim(),
+            Categories = SceneCategories.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            BackgroundColor = SceneBackground.Text.Trim(),
+            Subtitles = new(SubtitlesEnabled.IsChecked == true, SubtitlesEmoji.IsChecked == true,
+                Number(SubtitlesMargin), Number(SubtitlesSize)),
+        }));
+
+    private void OnZoom(object sender, RoutedEventArgs e) =>
+        _session?.SetZoom(double.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture));
+
+    private void OnPreviewDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_session is not { Busy: false } session)
+            return;
+        var profile = session.Profile;
+        var point = e.GetPosition(Preview);
+        int selected = session.SelectedLayer;
+        double grip = Math.Min(profile.OutputWidth, profile.OutputHeight) / 45d;
+        int horizontal = 0, vertical = 0;
+        if (selected >= 0 && selected < profile.Layers.Length)
+        {
+            var box = SceneDrawing.ToRect(profile.Layers[selected].Layout);
+            horizontal = NearEdge(point.X, box.Left, box.Right, grip);
+            vertical = NearEdge(point.Y, box.Top, box.Bottom, grip);
+        }
+        if (horizontal == 0 || vertical == 0)
+        {
+            horizontal = vertical = 0;
+            selected = Array.FindLastIndex(profile.Layers, layer =>
+                layer.Visible && SceneDrawing.ToRect(layer.Layout).Contains(point));
+        }
+        session.SelectedLayer = selected;
+        Preview.Focus();
+        if (selected >= 0 && Preview.CaptureMouse())
+        {
+            _drag = new(profile, point, horizontal, vertical);
+            session.IsMoving = true;
+        }
+        e.Handled = true;
+    }
+
+    private void OnPreviewMove(object sender, MouseEventArgs e)
+    {
+        if (_drag is not { } drag || _session is not { } session || session.SelectedLayer < 0)
+            return;
+        var layer = drag.Original.Layers[session.SelectedLayer];
+        var box = layer.Layout;
+        var delta = e.GetPosition(Preview) - drag.Start;
+        int dx = (int)Math.Round(delta.X), dy = (int)Math.Round(delta.Y);
+        if (drag.Horizontal == 0)
+        {
+            session.PreviewLayer(box with
+            {
+                X = Math.Clamp(box.X + dx, 0, drag.Original.OutputWidth - box.Width),
+                Y = Math.Clamp(box.Y + dy, 0, drag.Original.OutputHeight - box.Height),
+            });
+            return;
+        }
+        bool crop = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        if (crop)
+        {
+            var area = layer.Crop;
+            int cropX = (int)Math.Round(dx * (double)area.Width / box.Width);
+            int cropY = (int)Math.Round(dy * (double)area.Height / box.Height);
+            session.PreviewLayer(box, Resize(area, cropX, cropY, drag.Horizontal, drag.Vertical,
+                drag.Original.SourceWidth, drag.Original.SourceHeight, keepRatio: false));
+        }
+        else
+        {
+            session.PreviewLayer(Resize(box, dx, dy, drag.Horizontal, drag.Vertical,
+                drag.Original.OutputWidth, drag.Original.OutputHeight,
+                keepRatio: !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)));
+        }
+    }
+
+    private void OnPreviewUp(object sender, MouseButtonEventArgs e)
+    {
+        FinishDrag(commit: true);
+        e.Handled = true;
+    }
+
+    private void OnPreviewCaptureLost(object sender, MouseEventArgs e) => FinishDrag(commit: false);
+
+    private void FinishDrag(bool commit)
+    {
+        if (_drag is not { } drag || _session is not { } session)
+            return;
+        _drag = null;
+        session.IsMoving = false;
+        session.DragFinished(drag.Original, commit);
+        Preview.ReleaseMouseCapture();
+        RefreshValues();
+    }
+
+    private void OnEditorKey(object sender, KeyEventArgs e)
+    {
+        if (_session is not { } session || e.OriginalSource is TextBox or ComboBox)
+            return;
+        if (e.Key == Key.Escape)
+        {
+            FinishDrag(commit: false);
+            session.SelectedLayer = -1;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Z or Key.Y or Key.S)
+        {
+            var command = e.Key == Key.Z ? session.UndoCommand : e.Key == Key.Y ? session.RedoCommand : session.SaveSceneCommand;
+            command.Execute(null);
+        }
+        else if (e.Key == Key.I && session.HasVideo)
+            session.MarkStartCommand.Execute(null);
+        else if (e.Key == Key.O && session.HasVideo)
+            session.MarkEndCommand.Execute(null);
+        else if (e.Key == Key.Space && Preview.IsKeyboardFocused && session.HasVideo)
+            session.TogglePlaybackCommand.Execute(null);
+        else if (Preview.IsKeyboardFocused && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            if (session.SelectedLayer < 0)
+            {
+                var change = e.Key == Key.Left ? -5 : e.Key == Key.Right ? 5 : 0;
+                session.Position = Math.Clamp(session.Position + change, 0, session.Duration);
+            }
+            else
+            {
+                var profile = session.Profile;
+                var layers = profile.Layers.ToArray();
+                var layer = layers[session.SelectedLayer];
+                var box = layer.Layout;
+                int dx = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0;
+                int dy = e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0;
+                layers[session.SelectedLayer] = layer with
+                {
+                    Layout = box with { X = Math.Clamp(box.X + dx, 0, profile.OutputWidth - box.Width),
+                        Y = Math.Clamp(box.Y + dy, 0, profile.OutputHeight - box.Height) },
+                };
+                session.Update(profile with { Layers = layers });
+            }
+        }
+        else
+            return;
+        e.Handled = true;
+    }
+
+    private void Edit(Action<EditorSession> action)
+    {
+        if (_session is not { } session || _drag is not null)
+            return;
+        try
+        {
+            action(session);
+            session.Status = "Изменения применены к сцене.";
+        }
+        catch (Exception exception) when (exception is InvalidDataException or FormatException or OverflowException)
+        {
+            session.Status = exception.Message;
+        }
+    }
+
+    private static int NearEdge(double value, double first, double last, double grip) =>
+        Math.Abs(value - first) <= grip ? -1 : Math.Abs(value - last) <= grip ? 1 : 0;
+
+    private static SceneBox Resize(SceneBox box, int dx, int dy, int xSide, int ySide,
+        int frameWidth, int frameHeight, bool keepRatio)
+    {
+        int maxWidth = xSide < 0 ? box.X + box.Width : frameWidth - box.X;
+        int maxHeight = ySide < 0 ? box.Y + box.Height : frameHeight - box.Y;
+        int width = Math.Clamp(box.Width + xSide * dx, 2, maxWidth);
+        int height = Math.Clamp(box.Height + ySide * dy, 2, maxHeight);
+        if (keepRatio)
+        {
+            double ratio = Math.Abs(dx) >= Math.Abs(dy) ? width / (double)box.Width : height / (double)box.Height;
+            ratio = Math.Clamp(ratio, Math.Max(2d / box.Width, 2d / box.Height),
+                Math.Min(maxWidth / (double)box.Width, maxHeight / (double)box.Height));
+            width = Math.Clamp((int)Math.Round(box.Width * ratio), 2, maxWidth);
+            height = Math.Clamp((int)Math.Round(box.Height * ratio), 2, maxHeight);
+        }
+        return new(xSide < 0 ? box.X + box.Width - width : box.X,
+            ySide < 0 ? box.Y + box.Height - height : box.Y, width, height);
+    }
+
+    private static string FormatBox(SceneBox box) => $"{box.X}, {box.Y}, {box.Width}, {box.Height}";
+
+    private static SceneBox ParseBox(TextBox field)
+    {
+        var parts = field.Text.Split(',', StringSplitOptions.TrimEntries);
+        if (parts.Length != 4 || parts.Any(part => !int.TryParse(part, out _)))
+            throw new FormatException("Введите четыре целых числа: X, Y, ширина, высота.");
+        return new(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
+    }
+
+    private static int Number(TextBox field) =>
+        int.TryParse(field.Text, out int result) ? result : throw new FormatException("Введите целое число в поле размера или позиции.");
+
+    private static string? Optional(TextBox field) => string.IsNullOrWhiteSpace(field.Text) ? null : field.Text.Trim();
+}

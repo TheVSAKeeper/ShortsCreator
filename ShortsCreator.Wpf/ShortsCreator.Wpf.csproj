@@ -1,0 +1,22 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <KeepShellBuildStamp>true</KeepShellBuildStamp>
+    <Version>0.1.0</Version>
+    <NoWarn>$(NoWarn);NETSDK1244</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="KeepShell" Version="0.1.346" />
+    <PackageReference Include="KeepShell.Automation" Version="0.1.346" />
+    <PackageReference Include="KeepShell.Mcp" Version="0.1.343" />
+    <PackageReference Include="KeepShell.Themes.Tarkov" Version="0.1.326" />
+    <PackageReference Include="KeepShell.Updates.Wpf" Version="0.1.346" />
+    <InternalsVisibleTo Include="ShortsCreator.Wpf.Tests" />
+    <AssemblyMetadata Include="GitHubRepository" Value="TheVSAKeeper/ShortsCreator" />
+    <AssemblyMetadata Include="KeepShellUpdateKind" Value="SingleFile" Condition="'$(PublishSingleFile)' == 'true'" />
+    <AssemblyMetadata Include="KeepShellSelfContained" Value="$(SelfContained)" Condition="'$(SelfContained)' != ''" />
+  </ItemGroup>
+</Project>

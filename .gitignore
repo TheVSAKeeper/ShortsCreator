@@ -1,6 +1,12 @@
-bin/
+﻿bin/
 obj/
 .vs/
 *.user
 __pycache__/
 /*.mp4
+TestResults/
+/artifacts/
+!/.agents/
+!/AGENTS.md
+*.nupkg
+!/packages/*.nupkg
