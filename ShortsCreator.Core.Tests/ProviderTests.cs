@@ -1,0 +1,116 @@
+﻿using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace ShortsCreator.Core.Tests;
+
+public sealed class ProviderTests
+{
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ApiUsesSelectedEndpointModelAndBearerToken(bool deepSeek)
+    {
+        var uri = deepSeek ? "https://api.deepseek.com/chat/completions" : "http://localhost:8412/v1/chat/completions";
+        string model = deepSeek ? "deepseek-flash" : "local";
+        using var http = new HttpClient(new StubHttp(async request =>
+        {
+            await Assert.That(request.RequestUri!.AbsoluteUri).IsEqualTo(uri);
+            await Assert.That(request.Headers.Authorization!.ToString()).IsEqualTo("Bearer test-credential");
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            await Assert.That(json.RootElement.GetProperty("model").GetString()).IsEqualTo(model);
+            await Assert.That(json.RootElement.GetProperty("messages")[1].GetProperty("content").GetString())
+                .Contains("\"segmentIndex\":1");
+            return LlmResponse(Fixtures.CandidateJson);
+        }));
+        var provider = deepSeek ? OpenAiCompatibleLlmProvider.DeepSeek(http, "test-credential")
+            : new(http, new Uri(uri), model, "test-credential");
+        var candidates = await provider.SelectAsync(Fixtures.Transcript(), 2);
+        await Assert.That(candidates.Single()).IsEqualTo(new HighlightCandidate(1, "Концовка", 93));
+    }
+
+    [Test]
+    [Arguments(-1, 93)]
+    [Arguments(2, 93)]
+    [Arguments(1, 105)]
+    public async Task ApiRejectsCandidatesOutsideSchema(int segmentIndex, int score)
+    {
+        string reply = JsonSerializer.Serialize(new { highlights = new[] { new { segmentIndex, title = "Текст", score } } });
+        using var http = new HttpClient(new StubHttp(_ => Task.FromResult(LlmResponse(reply))));
+        await Assert.That(async () => await OpenAiCompatibleLlmProvider.DeepSeek(http, "key")
+            .SelectAsync(Fixtures.Transcript(), 2)).Throws<InvalidDataException>();
+    }
+
+    [Test]
+    [Arguments(HighlightCli.Codex, "exec")]
+    [Arguments(HighlightCli.Claude, "--print")]
+    [Arguments(HighlightCli.OpenCode, "run")]
+    [Arguments(HighlightCli.Agy, "--input-format")]
+    public async Task CliDetectsAndUsesBackendProtocol(HighlightCli kind, string firstArgument)
+    {
+        using var temp = new TempDirectory();
+        string path = temp.File(kind.ToString().ToLowerInvariant() + (OperatingSystem.IsWindows() ? ".cmd" : ""));
+        File.WriteAllText(path, "");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var installation = CliLlmHighlightProvider.DetectAvailable([temp.Path]).Single();
+        await Assert.That(installation).IsEqualTo(new HighlightCliInstallation(kind, path));
+
+        string candidate = Fixtures.CandidateJson;
+        var output = kind switch
+        {
+            HighlightCli.Codex => JsonSerializer.Serialize(new { type = "item.completed",
+                item = new { type = "agent_message", text = candidate } }),
+            HighlightCli.Claude => JsonSerializer.Serialize(new { result = candidate }),
+            HighlightCli.OpenCode => JsonSerializer.Serialize(new { type = "text", part = new { text = candidate } }),
+            HighlightCli.Agy => JsonSerializer.Serialize(new { @event = "result",
+                result = new { status = "SUCCESS", response = candidate } }),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        var process = new StubProcess(_ => new(0, output, ""));
+        var selection = await new CliLlmHighlightProvider(installation, process).SelectAsync(Fixtures.Transcript(), 2);
+        var call = process.Commands.Single();
+        await Assert.That(call.Executable).IsEqualTo(path);
+        await Assert.That(call.Arguments[0]).IsEqualTo(firstArgument);
+        await Assert.That(call.Arguments.Contains("Момент эфира")).IsFalse();
+        await Assert.That(call.StandardInput).Contains("segmentIndex");
+        await Assert.That(Directory.Exists(call.WorkingDirectory)).IsFalse();
+        await Assert.That(selection.Single().SegmentIndex).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task GigaAmUsesUvAndReadsTimedTranscript(bool installedPython)
+    {
+        using var temp = new TempDirectory();
+        var process = new StubProcess(command =>
+        {
+            if (command.Executable == "custom-uv")
+            {
+                var output = Path.Combine(command.WorkingDirectory!, "segments.json");
+                File.WriteAllText(output, """[{"start":10.2,"end":11.9,"text":"Дальше","words":[{"start":10.2,"end":11.3,"text":"Дальше"}]}]""");
+            }
+            return new(0, "", "");
+        });
+        var python = installedPython ? temp.File("python.exe") : null;
+        var runner = new GigaAmTranscriber(new(Uv: "custom-uv", PythonExecutable: python), new("custom-ffmpeg"), process);
+        var transcript = await runner.TranscribeAsync(temp.File("stream.mp4"));
+        await Assert.That(process.Commands[0].Executable).IsEqualTo("custom-ffmpeg");
+        await Assert.That(process.Commands[1].Arguments.Contains("--script")).IsEqualTo(!installedPython);
+        await Assert.That(process.Commands[1].Arguments.Contains("--python")).IsEqualTo(installedPython);
+        await Assert.That(process.Commands[1].Arguments.Any(argument => argument.EndsWith("transcribe.py", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(transcript.Single().Words!.Single()).IsEqualTo(new TranscriptWord(10.2, 11.3, "Дальше"));
+    }
+
+    private static HttpResponseMessage LlmResponse(string text) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = text } } } }),
+            Encoding.UTF8, "application/json")
+    };
+
+    private sealed class StubHttp(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => send(request);
+    }
+}
