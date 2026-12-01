@@ -122,6 +122,52 @@ public sealed class ProviderTests
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(24000)]
+    public async Task ToolProcessPreservesEarlyExitDiagnostics(int inputLength)
+    {
+        using var temp = new TempDirectory();
+        string input = new('я', inputLength);
+        var command = new ToolCommand("/bin/sh", ["-c", "echo startup failed >&2; exit 31"], temp.Path, input);
+        if (OperatingSystem.IsWindows())
+        {
+            var shim = temp.File("early-exit.cmd");
+            File.WriteAllText(shim, "@echo off\r\necho startup failed 1>&2\r\nexit /b 31\r\n");
+            command = new(shim, [], temp.Path, input);
+        }
+
+        var result = await new ToolProcess().RunAsync(command, default);
+        await Assert.That(result.ExitCode).IsEqualTo(31);
+        await Assert.That(result.StandardError.Trim()).IsEqualTo("startup failed");
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(24000)]
+    public async Task ToolProcessPreservesCancellation(int inputLength)
+    {
+        using var temp = new TempDirectory();
+        string marker = temp.File("started");
+        string input = new('я', inputLength);
+        var command = new ToolCommand("/bin/sh", ["-c", "echo ready > started; while :; do :; done"], temp.Path, input);
+        if (OperatingSystem.IsWindows())
+        {
+            var shim = temp.File("wait-for-cancellation.cmd");
+            File.WriteAllText(shim, "@echo off\r\necho ready > started\r\n:wait\r\ngoto wait\r\n");
+            command = new(shim, [], temp.Path, input);
+        }
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var running = new ToolProcess().RunAsync(command, cancellation.Token);
+        while (!File.Exists(marker) && !running.IsCompleted)
+            await Task.Delay(20);
+        cancellation.Cancel();
+
+        await Assert.That(File.Exists(marker)).IsTrue();
+        await Assert.That(async () => await running).Throws<OperationCanceledException>();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task GigaAmUsesUvAndReadsTimedTranscript(bool installedPython)

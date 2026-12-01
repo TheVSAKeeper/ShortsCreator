@@ -1,4 +1,6 @@
 ﻿using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace ShortsCreator.Core;
@@ -34,6 +36,7 @@ public sealed class ToolProcess : IToolProcess
                 FileName = command.Executable, UseShellExecute = false, CreateNoWindow = true,
                 WorkingDirectory = command.WorkingDirectory ?? "",
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardInputEncoding = new UTF8Encoding(false),
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             }
         };
@@ -47,27 +50,51 @@ public sealed class ToolProcess : IToolProcess
                 process.StartInfo.ArgumentList.Add(argument);
 
         process.Start();
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        using var stdout = process.StandardOutput;
+        using var stderr = process.StandardError;
+        var output = Task.WhenAll(stdout.ReadToEndAsync(cancellationToken), stderr.ReadToEndAsync(cancellationToken));
         try
         {
-            using (var stdin = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)))
+            ExceptionDispatchInfo? inputFailure = null;
+            try
             {
+                using var stdin = process.StandardInput;
                 if (command.StandardInput is not null)
                     await stdin.WriteAsync(command.StandardInput.AsMemory(), cancellationToken).ConfigureAwait(false);
             }
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            return new(process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false));
-        }
-        catch
-        {
-            if (!process.HasExited)
+            catch (IOException error)
             {
-                try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) when (process.HasExited) { }
+                cancellationToken.ThrowIfCancellationRequested();
+                inputFailure = ExceptionDispatchInfo.Capture(error);
             }
-            await process.WaitForExitAsync().ConfigureAwait(false);
-            await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var streams = await output.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (process.ExitCode == 0)
+                inputFailure?.Throw();
+            return new(process.ExitCode, streams[0], streams[1]);
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (InvalidOperationException) when (process.HasExited) { }
+                    catch (Exception stopError) when (stopError is AggregateException or Win32Exception)
+                    {
+                        error.Data["ProcessTreeTerminationError"] = stopError;
+                        if (!process.HasExited)
+                            process.Kill();
+                    }
+                }
+                await process.WaitForExitAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanupError)
+            {
+                error.Data["ProcessCleanupError"] = cleanupError;
+            }
             throw;
         }
     }
