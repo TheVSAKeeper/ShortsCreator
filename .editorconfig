@@ -5,3 +5,6 @@ end_of_line = crlf
 
 [*.cmd]
 charset = utf-8
+
+[packages.lock.json]
+charset = utf-8
