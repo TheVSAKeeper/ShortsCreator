@@ -2,6 +2,16 @@
 
 public sealed record RenderedHighlight(HighlightClip Clip, string VideoPath);
 
+public enum NeuralPhase
+{
+    None = 0,
+    Probing = 1,
+    Transcribing = 2,
+    DetectingAudioPeaks = 3,
+    Selecting = 4,
+    Rendering = 5,
+}
+
 public sealed class NeuralShortsPipeline
 {
     private readonly ILlmHighlightProvider _highlights;
@@ -19,23 +29,28 @@ public sealed class NeuralShortsPipeline
     }
 
     public async Task<IReadOnlyList<RenderedHighlight>> RunAsync(string inputPath, string outputDirectory,
-        ShortsProfile profile, HighlightOptions? options = null, CancellationToken cancellationToken = default)
+        ShortsProfile profile, HighlightOptions? options = null, CancellationToken cancellationToken = default,
+        IProgress<NeuralPhase>? progress = null)
     {
         profile.Validate();
         options ??= new();
         options.Validate();
         inputPath = Path.GetFullPath(inputPath);
         outputDirectory = Path.GetFullPath(outputDirectory);
+        progress?.Report(NeuralPhase.Probing);
         var media = await _renderer.ProbeAsync(inputPath, cancellationToken).ConfigureAwait(false);
         if (!media.HasAudio)
             return [];
 
+        progress?.Report(NeuralPhase.Transcribing);
         var transcript = (await _transcriber.TranscribeAsync(inputPath, cancellationToken).ConfigureAwait(false))
             .Where(segment => !string.IsNullOrWhiteSpace(segment.Text) && segment.Start < media.Duration)
             .OrderBy(segment => segment.Start).ToArray();
+        progress?.Report(NeuralPhase.DetectingAudioPeaks);
         var peaks = await _peaks.DetectAsync(inputPath, cancellationToken).ConfigureAwait(false);
         var candidates = new List<HighlightCandidate>();
         int offset = 0;
+        progress?.Report(NeuralPhase.Selecting);
         foreach (var batch in TranscriptBatches(transcript))
         {
             var selection = await _highlights.SelectAsync(batch, options.Count, cancellationToken).ConfigureAwait(false);
@@ -47,6 +62,7 @@ public sealed class NeuralShortsPipeline
         if (clips.Count == 0)
             return [];
 
+        progress?.Report(NeuralPhase.Rendering);
         Directory.CreateDirectory(outputDirectory);
         string id = Guid.NewGuid().ToString("N");
         var staged = Directory.CreateDirectory(Path.Combine(outputDirectory, ".shorts-" + id));

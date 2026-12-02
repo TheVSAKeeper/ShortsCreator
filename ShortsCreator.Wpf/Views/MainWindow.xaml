@@ -65,6 +65,15 @@
                         <Button DockPanel.Dock="Right" Content="Отменить экспорт" Command="{Binding Editor.ExportVideoCancelCommand}"
                                 Visibility="{Binding Editor.ExportVideoCommand.IsRunning, Converter={StaticResource Shown}}"
                                 Style="{StaticResource Button.Ghost}" Margin="10,0,0,0" />
+                        <Button DockPanel.Dock="Right" Content="Отменить открытие" Command="{Binding Editor.OpenVideoCancelCommand}"
+                                Visibility="{Binding Editor.OpenVideoCommand.IsRunning, Converter={StaticResource Shown}}"
+                                Style="{StaticResource Button.Ghost}" Margin="10,0,0,0" />
+                        <Button DockPanel.Dock="Right" Content="Отменить нейро-нарезку" Command="{Binding Neural.RunCancelCommand}"
+                                Visibility="{Binding Neural.Busy, Converter={StaticResource Shown}}"
+                                Style="{StaticResource Button.Ghost}" Margin="10,0,0,0" />
+                        <Button DockPanel.Dock="Right" Content="Отменить работу инструмента" Command="{Binding Tools.CancelCommand}"
+                                Visibility="{Binding Tools.Busy, Converter={StaticResource Shown}}"
+                                Style="{StaticResource Button.Ghost}" Margin="10,0,0,0" />
                         <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Fg.Secondary}" AutomationProperties.LiveSetting="Polite">
                             <TextBlock.Style>
@@ -73,6 +82,18 @@
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding Selected.Key}" Value="editor">
                                             <Setter Property="Text" Value="{Binding Editor.Status}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Selected.Key}" Value="neural">
+                                            <Setter Property="Text" Value="{Binding Neural.Status}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Selected.Key}" Value="tools">
+                                            <Setter Property="Text" Value="{Binding Tools.Status}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tools.Busy}" Value="True">
+                                            <Setter Property="Text" Value="{Binding Tools.Status}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Neural.Busy}" Value="True">
+                                            <Setter Property="Text" Value="{Binding Neural.Status}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding Editor.Busy}" Value="True">
                                             <Setter Property="Text" Value="{Binding Editor.Status}" />

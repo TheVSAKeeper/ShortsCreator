@@ -1,0 +1,64 @@
+﻿<UserControl x:Class="ShortsCreator.Wpf.Views.StudioNeuralView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Shown" />
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="22,16" MaxWidth="900">
+            <TextBlock Text="Нейро-нарезка" FontWeight="SemiBold" FontSize="{DynamicResource Font.Size.L}" />
+            <Expander Header="Параметры нарезки" IsExpanded="{Binding ShowInputs}" Margin="0,10,0,0">
+                <StackPanel>
+                    <StackPanel IsEnabled="{Binding IsIdle}">
+                        <Label Target="{Binding ElementName=Input}" Content="Запись" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Обзор…" Command="{Binding PickInputCommand}" Margin="8,0,0,0" />
+                            <TextBox x:Name="Input" Text="{Binding InputPath, UpdateSourceTrigger=PropertyChanged}" />
+                        </DockPanel>
+                        <Label Target="{Binding ElementName=Output}" Content="Папка для клипов" Margin="0,6,0,0" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Обзор…" Command="{Binding PickOutputCommand}" Margin="8,0,0,0" />
+                            <TextBox x:Name="Output" Text="{Binding OutputDirectory, UpdateSourceTrigger=PropertyChanged}" />
+                        </DockPanel>
+                        <Label Target="{Binding ElementName=Providers}" Content="Провайдер" Margin="0,6,0,0" />
+                        <DockPanel LastChildFill="False">
+                            <ComboBox x:Name="Providers" ItemsSource="{Binding Providers}" SelectedItem="{Binding Provider}"
+                                      DisplayMemberPath="Name" MinWidth="190" />
+                            <Button Content="Найти локальные CLI" Command="{Binding RefreshProvidersCommand}" Margin="8,0,0,0" />
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding Provider.UsesApi, Converter={StaticResource Shown}}">
+                            <Label Target="{Binding ElementName=Model}" Content="Модель" Margin="0,6,0,0" />
+                            <TextBox x:Name="Model" Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Target="{Binding ElementName=ApiKey}" Content="API-ключ" />
+                            <PasswordBox x:Name="ApiKey" MaxWidth="360" HorizontalAlignment="Left" MinWidth="240" />
+                        </StackPanel>
+                        <TextBlock Text="GigaAM распознаёт речь на этом компьютере. Выбранный провайдер получит текст и временные метки."
+                                   TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" Margin="0,10,0,0" />
+                    </StackPanel>
+                    <Button Content="Найти и сохранить клипы" Click="OnRun" IsEnabled="{Binding CanRun}"
+                            Style="{StaticResource Button.Primary}" HorizontalAlignment="Left" Margin="0,12,0,6" />
+                </StackPanel>
+            </Expander>
+            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,8" />
+            <ProgressBar Height="8" IsIndeterminate="True" Visibility="{Binding Busy, Converter={StaticResource Shown}}" />
+            <ListBox ItemsSource="{Binding Clips}" SelectedItem="{Binding Selected}"
+                     Visibility="{Binding HasClips, Converter={StaticResource Shown}}"
+                     AutomationProperties.Name="Готовые клипы" MaxHeight="265" Margin="0,8,0,0">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Range}" Foreground="{DynamicResource Fg.Secondary}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <WrapPanel Margin="0,8,0,0" Visibility="{Binding HasClips, Converter={StaticResource Shown}}"
+                       IsEnabled="{Binding HasSelection}">
+                <Button Content="Смотреть клип" Command="{Binding WatchCommand}" Margin="0,0,8,6" />
+                <Button Content="Открыть файл в папке" Command="{Binding RevealCommand}" Margin="0,0,8,6" />
+                <Button Content="Открыть фрагмент в редакторе" Command="{Binding OpenInEditorCommand}" Margin="0,0,8,6" />
+            </WrapPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

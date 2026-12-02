@@ -16,7 +16,7 @@ public sealed class StudioShell : ShellViewModelBase
 
     public StudioShell(ModalHostViewModel modal, EditorSession editor, StudioSettings settings,
         StudioUpdateBanner updates, ToastHostViewModel toasts, DiagnosticsViewModel diagnostics, LogsViewModel logs,
-        IUpdateEnvironment environment)
+        IUpdateEnvironment environment, ToolsSession tools, NeuralSession neural)
         : base(modal)
     {
         Editor = editor;
@@ -24,13 +24,16 @@ public sealed class StudioShell : ShellViewModelBase
         Toasts = toasts;
         Settings = settings;
         CurrentVersion = $"v{environment.CurrentVersion}";
+        Tools = tools;
+        Neural = neural;
         Sections.Add(new("Редактор", PackIconLucideKind.Clapperboard, editor, key: "editor") { KeepAlive = true });
-        Sections.Add(new("Нейро-нарезка", PackIconLucideKind.Sparkles, new StudioSlot("Нейро-нарезка появится после подключения модуля."), key: "neural"));
-        Sections.Add(new("Инструменты", PackIconLucideKind.Wrench, new StudioSlot("Инструменты появятся после подключения модуля."), key: "tools"));
+        Sections.Add(new("Нейро-нарезка", PackIconLucideKind.Sparkles, neural, key: "neural") { KeepAlive = true });
+        Sections.Add(new("Инструменты", PackIconLucideKind.Wrench, tools, key: "tools") { KeepAlive = true });
         Sections.Add(new("Диагностика", PackIconLucideKind.Gauge, diagnostics, key: "diagnostics") { StartsGroup = true });
         Sections.Add(new("Журнал", PackIconLucideKind.ScrollText, logs, key: "logs"));
         _settings = new("Настройки", PackIconLucideKind.Settings, settings, key: "settings");
         Selected = Sections[0];
+        neural.EditorRequested += (_, _) => NavigateByKey("editor");
     }
 
     public EditorSession Editor { get; }
@@ -38,14 +41,11 @@ public sealed class StudioShell : ShellViewModelBase
     public StudioSettings Settings { get; }
     public ToastHostViewModel Toasts { get; }
     public string CurrentVersion { get; }
+    public ToolsSession Tools { get; }
+    public NeuralSession Neural { get; }
 
     protected override IEnumerable<NavigationItem> GetExtraNavigationItems() => [_settings];
     protected override void NavigateToSettings() => Selected = _settings;
-}
-
-public sealed class StudioSlot(string message) : ObservableObject
-{
-    public string Message { get; } = message;
 }
 
 public sealed partial class StudioSettings : ObservableObject, IDisposable
@@ -56,13 +56,14 @@ public sealed partial class StudioSettings : ObservableObject, IDisposable
     private readonly IClipboardService _clipboard;
 
     public StudioSettings(ISettingsStore settings, StudioUpdateSettings updates, StudioUpdateBanner banner,
-        McpPreferences mcp, ThemeSelectionViewModel theme, IClipboardService clipboard)
+        McpPreferences mcp, ThemeSelectionViewModel theme, ThemePacksViewModel themePacks, IClipboardService clipboard)
     {
         _settings = settings;
         Updates = updates;
         UpdateActions = banner;
         Mcp = mcp;
         Theme = theme;
+        ThemePacks = themePacks;
         _clipboard = clipboard;
         Sections.Restore(settings.GetStringValue(SectionKey));
         Sections.PropertyChanged += OnSectionChanged;
@@ -77,6 +78,7 @@ public sealed partial class StudioSettings : ObservableObject, IDisposable
     public StudioUpdateBanner UpdateActions { get; }
     public McpPreferences Mcp { get; }
     public ThemeSelectionViewModel Theme { get; }
+    public ThemePacksViewModel ThemePacks { get; }
 
     public double FontScale
     {

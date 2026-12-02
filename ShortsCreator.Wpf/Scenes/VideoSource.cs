@@ -2,38 +2,32 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace ShortsCreator.Wpf.Scenes;
 
-internal sealed record SourceVideo(string Path, double Duration, int Width, int Height);
+internal sealed record SourceVideo(string Path, double Duration, int Width, int Height, bool HasAudio = false);
 
 internal static class VideoSource
 {
-    public static async Task<SourceVideo> InspectAsync(string path, CancellationToken token)
+    public static async Task<SourceVideo> InspectAsync(string path, CancellationToken token,
+        FfmpegTools? tools = null, IToolProcess? process = null)
     {
-        using var output = new MemoryStream();
-        await RunAsync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries",
-            "stream=width,height:format=duration", "-of", "json", "-i", path], output, token);
-        using var json = JsonDocument.Parse(output.ToArray());
-        var root = json.RootElement;
-        if (!root.TryGetProperty("streams", out var streams) || streams.GetArrayLength() == 0 ||
-            !root.TryGetProperty("format", out var format) || !format.TryGetProperty("duration", out var durationValue) ||
-            !double.TryParse(durationValue.GetString(), CultureInfo.InvariantCulture, out double duration) ||
-            !double.IsFinite(duration) || duration <= 0 || duration >= TimeSpan.MaxValue.TotalSeconds ||
-            !streams[0].TryGetProperty("width", out var width) || !streams[0].TryGetProperty("height", out var height) ||
-            width.GetInt32() < 2 || height.GetInt32() < 2)
-            throw new InvalidDataException("Выберите видео с известной длительностью и размером кадра.");
-        return new(path, duration, width.GetInt32(), height.GetInt32());
+        path = Path.GetFullPath(path);
+        var media = await new FfmpegShortsRenderer(tools, process).ProbeAsync(path, token);
+        if (media.Duration >= TimeSpan.MaxValue.TotalSeconds)
+            throw new InvalidDataException("Слишком большая длительность записи.");
+        return new(path, media.Duration, media.Width, media.Height, media.HasAudio);
     }
 
-    public static async Task<BitmapSource> FrameAsync(SourceVideo source, double position, CancellationToken token)
+    public static async Task<BitmapSource> FrameAsync(SourceVideo source, double position, CancellationToken token,
+        FfmpegTools? tools = null, StudioDiagnostics? diagnostics = null)
     {
         using var output = new MemoryStream();
-        await RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-ss", Number(position), "-noautorotate", "-i", source.Path,
-            "-map", "0:v:0", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"], output, token);
+        await RunAsync(tools?.Ffmpeg ?? "ffmpeg", ["-nostdin", "-v", "error", "-ss", Number(position),
+            "-protocol_whitelist", "file", "-noautorotate", "-i", source.Path, "-map", "0:V:0",
+            "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"], output, token, diagnostics);
         if (output.Length == 0)
             throw new InvalidDataException("В этой позиции нет кадра. Передвиньте курсор ближе к началу.");
         output.Position = 0;
@@ -42,8 +36,17 @@ internal static class VideoSource
         return bitmap;
     }
 
+    internal static Task CreatePlaybackProxyAsync(SourceVideo source, double start, double end, string destination,
+        CancellationToken token, FfmpegTools? tools, StudioDiagnostics? diagnostics) =>
+        RunAsync(tools?.Ffmpeg ?? "ffmpeg",
+            ["-nostdin", "-v", "error", "-ss", Number(start), "-protocol_whitelist", "file", "-noautorotate", "-i", source.Path,
+             "-map", "0:V:0", "-map", "0:a:0?", "-t", Number(end - start), "-vf", "scale=trunc(min(1280\\,iw)/2)*2:-2",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", destination],
+            Stream.Null, token, diagnostics);
+
     public static async Task ExportAsync(SourceVideo source, ShortsProfile profile, string caption,
-        double start, double end, string destination, CancellationToken token)
+        double start, double end, string destination, CancellationToken token,
+        FfmpegTools? tools = null, StudioDiagnostics? diagnostics = null)
     {
         ProfileFiles.Validate(profile);
         if (!double.IsFinite(start) || !double.IsFinite(end) || start < 0 || end <= start || end > source.Duration)
@@ -56,7 +59,10 @@ internal static class VideoSource
         try
         {
             bool hasCaption = profile.Caption.Visible && !string.IsNullOrWhiteSpace(caption);
-            var arguments = new List<string> { "-nostdin", "-v", "error", "-ss", Number(start), "-noautorotate", "-i", source.Path };
+            var arguments = new List<string>
+            {
+                "-nostdin", "-v", "error", "-ss", Number(start), "-protocol_whitelist", "file", "-noautorotate", "-i", source.Path,
+            };
             if (hasCaption)
             {
                 SaveCaptionOverlay(profile, caption, overlay);
@@ -65,7 +71,7 @@ internal static class VideoSource
             arguments.AddRange(["-filter_complex", Filter(source, profile, hasCaption), "-map", "[out]",
                 "-map", "0:a:0?", "-t", Number(end - start), "-r", "60", "-c:v", "libx264",
                 "-pix_fmt", "yuv420p", "-preset", "fast", "-c:a", "aac", "-movflags", "+faststart", temporary]);
-            await RunAsync("ffmpeg", arguments, Stream.Null, token);
+            await RunAsync(tools?.Ffmpeg ?? "ffmpeg", arguments, Stream.Null, token, diagnostics);
             token.ThrowIfCancellationRequested();
             File.Move(temporary, destination, overwrite: true);
         }
@@ -81,7 +87,7 @@ internal static class VideoSource
         var layers = profile.Layers.Where(layer => layer.Visible).ToArray();
         var graph = new List<string>
         {
-            $"[0:v]format=yuv444p,split={layers.Length + 1}[base]" +
+            $"[0:V:0]format=yuv444p,split={layers.Length + 1}[base]" +
                 string.Concat(Enumerable.Range(0, layers.Length).Select(i => $"[source{i}]")),
             $"[base]scale={profile.OutputWidth}:{profile.OutputHeight},setsar=1,drawbox=c=black:t=fill,drawbox=c={ColorArgument(profile.BackgroundColor)}:t=fill[stage0]",
         };
@@ -131,10 +137,8 @@ internal static class VideoSource
         encoder.Save(stream);
     }
 
-    private static Task RunAsync(string executable, IEnumerable<string> arguments, Stream output, CancellationToken token) =>
-        RunAsync(executable, arguments, input => input.CopyToAsync(output), token);
-
-    private static async Task RunAsync(string executable, IEnumerable<string> arguments, Func<Stream, Task> read, CancellationToken token)
+    private static async Task RunAsync(string executable, IEnumerable<string> arguments, Stream output,
+        CancellationToken token, StudioDiagnostics? diagnostics)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -151,7 +155,7 @@ internal static class VideoSource
         try { process.Start(); }
         catch (Win32Exception exception) when (exception.NativeErrorCode == 2)
         {
-            throw new InvalidOperationException($"Установите FFmpeg и добавьте {executable} в PATH.", exception);
+            throw new InvalidOperationException("Установите FFmpeg на странице «Инструменты».", exception);
         }
 
         using var cancellation = token.Register(() =>
@@ -160,7 +164,7 @@ internal static class VideoSource
             catch (Exception exception) when (exception is InvalidOperationException or Win32Exception) { }
         });
         var stderr = process.StandardError.ReadToEndAsync();
-        var consume = read(process.StandardOutput.BaseStream);
+        var consume = process.StandardOutput.BaseStream.CopyToAsync(output, token);
         try { await consume; }
         catch
         {
@@ -172,6 +176,9 @@ internal static class VideoSource
         await Task.WhenAll(process.WaitForExitAsync(), stderr);
         token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0)
-            throw new InvalidOperationException((await stderr).Trim());
+        {
+            diagnostics?.ProcessFailed(executable, process.ExitCode, await stderr);
+            throw new InvalidOperationException("FFmpeg не смог обработать запись. Подробности в диагностике.");
+        }
     }
 }

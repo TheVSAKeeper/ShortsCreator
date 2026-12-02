@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ShortsCreator.Wpf.Scenes;
 using ShortsCreator.Wpf.Views;
+using ShortsCreator.Tools;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 
@@ -29,6 +31,7 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        long startup = Stopwatch.GetTimestamp();
         base.OnStartup(e);
         _gallery = e.Args.FirstOrDefault() == "--gallery";
         ShutdownMode = _gallery ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnMainWindowClose;
@@ -45,11 +48,15 @@ public partial class App : Application
             });
             _settings = new SettingsStore(Path.Combine(directory, TomlSettingsFile.PrimaryFileName));
 
-            InitializeAppearance(gallery is null ? _settings.GetStringValue(ThemeManager.SettingsKeyName) : "dark",
+            var themes = new ThemePackLoader(Path.Combine(directory, "themes"), (_, error) =>
+                StudioEvents.ActionFailed(_logging.LoggerFactory.CreateLogger<App>(), "Пакет темы пропущен", error.GetType().Name));
+            InitializeAppearance(gallery is null ? themes.Restore(_settings) : "dark",
                 gallery?.FontScale ?? _settings.GetDouble(StudioSettings.FontScaleKey, FontScaleManager.DefaultScale));
-            _services = ConfigureServices(_settings, _logging, directory);
+            _services = ConfigureServices(_settings, _logging, directory, themes);
             MainWindow = _services.GetRequiredService<MainWindow>();
             _settings.WriteFailed += OnSettingsWriteFailed;
+            StudioEvents.StartedApp(_services.GetRequiredService<ILogger<App>>(),
+                _services.GetRequiredService<IUpdateEnvironment>().CurrentVersion.ToString());
 
             if (gallery is not null)
             {
@@ -64,6 +71,15 @@ public partial class App : Application
                 UpdateFinalizer.Run(updateEnvironment.StagingDirectory, updateEnvironment.ExecutablePath,
                     _services.GetRequiredService<ILogger<App>>());
 
+            var monitor = _services.GetRequiredService<PerformanceMonitor>();
+            var collector = _services.GetRequiredService<DiagnosticsCollector>();
+            void FirstFrame(object? sender, EventArgs args)
+            {
+                MainWindow.ContentRendered -= FirstFrame;
+                monitor.ReportStartup(Stopwatch.GetElapsedTime(startup));
+                collector.CaptureMachine(MainWindow);
+            }
+            MainWindow.ContentRendered += FirstFrame;
             MainWindow.Show();
             _services.GetRequiredService<StudioSystemTheme>();
             _services.GetRequiredService<McpPreferences>().ApplyRuntimeOverrides(allowMutations: false);
@@ -76,7 +92,8 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
-            _logging?.LoggerFactory.CreateLogger<App>().LogError(exception, "Ошибка запуска студии.");
+            if (_logging is { } logging)
+                StudioEvents.StartupFailed(logging.LoggerFactory.CreateLogger<App>(), exception.GetType().Name);
             Console.Error.WriteLine(exception);
             if (!_gallery)
             {
@@ -105,7 +122,8 @@ public partial class App : Application
         ThemeManager.RegisterModules(typeof(App).Assembly);
     }
 
-    internal static ServiceProvider ConfigureServices(ISettingsStore settings, KeepShellLogging logging, string directory)
+    internal static ServiceProvider ConfigureServices(ISettingsStore settings, KeepShellLogging logging, string directory,
+        ThemePackLoader themes)
     {
         var services = new ServiceCollection();
         services.AddSingleton(settings);
@@ -113,6 +131,14 @@ public partial class App : Application
         services.AddKeepShell();
         services.AddKeepShellToasts();
         services.AddKeepShellDiagnostics(new DiagnosticsOptions { DataDirectory = directory });
+        services.AddSingleton<StudioDiagnostics>();
+        services.AddSingleton<IDiagnosticsCard>(provider => provider.GetRequiredService<StudioDiagnostics>());
+        services.AddSingleton<IDiagnosticsBundleSource>(provider => provider.GetRequiredService<StudioDiagnostics>());
+        services.AddSingleton<IDiagnosticsSecretSource, StudioDiagnosticSecrets>();
+        services.AddSingleton<IToolProcess, StudioToolProcess>();
+        services.AddSingleton(new ToolManager(directory));
+        services.AddSingleton(provider => new ToolsSession(provider.GetRequiredService<ToolManager>(),
+            provider.GetRequiredService<StudioDiagnostics>(), provider.GetRequiredService<IToolProcess>()));
         services.AddSingleton(new ErrorReportOptions
         {
             IssueRepo = () => StudioUpdates.Options().RepositorySlug,
@@ -124,8 +150,16 @@ public partial class App : Application
         services.AddSingleton(new SceneLibrary(Path.Combine(directory, "scenes")));
         services.AddSingleton(provider => new EditorSession(
             provider.GetRequiredService<SceneLibrary>(), provider.GetRequiredService<ILogger<EditorSession>>(),
-            provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IDialogService>()));
+            provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IDialogService>(),
+            provider.GetRequiredService<ToolsSession>(), provider.GetRequiredService<StudioDiagnostics>(),
+            provider.GetRequiredService<IToolProcess>()));
+        services.AddSingleton(provider => new NeuralSession(provider.GetRequiredService<ToolManager>(),
+            provider.GetRequiredService<ToolsSession>(), provider.GetRequiredService<IToolProcess>(),
+            provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IShellLauncher>(),
+            provider.GetRequiredService<EditorSession>(), provider.GetRequiredService<StudioDiagnostics>()));
         services.AddSingleton<ThemeSelectionViewModel>();
+        services.AddSingleton(themes);
+        services.AddSingleton<ThemePacksViewModel>();
         services.AddSingleton<StudioSystemTheme>();
         services.AddSingleton<StudioShell>();
         services.AddSingleton<StudioSettings>();

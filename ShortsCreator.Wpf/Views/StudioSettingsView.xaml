@@ -31,6 +31,7 @@
                     <StackPanel>
                         <TextBlock Text="Оформление" Style="{StaticResource Heading}" />
                         <ks:ThemeSwitcher DataContext="{Binding Theme}" ShowPreviews="True" />
+                        <ks:ThemePacksView DataContext="{Binding ThemePacks}" Margin="0,10,0,0" />
                         <Separator Margin="0,16" />
                         <ks:FontScaleField Scale="{Binding FontScale}" Hint="Размер текста во всей студии. 100% – стандартный размер." />
                         <Button Content="Сбросить оформление" Command="{Binding ResetAppearanceCommand}"

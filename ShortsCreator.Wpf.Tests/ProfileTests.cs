@@ -14,14 +14,17 @@ public sealed class ProfileTests
         string path = Path.GetTempFileName();
         try
         {
-            var profile = ShortsProfile.Default("Монтаж") with
+            var original = StudioProfiles.Default("Монтаж");
+            var layers = original.Layers.ToArray();
+            layers[0] = layers[0] with { Fit = "cover", CornerRadius = 12 };
+            var profile = original with
             {
                 Categories = ["Escape from Tarkov"],
                 BackgroundColor = "#102030",
-                Caption = ShortsProfile.Default().Caption with { X = 250, OutlineColor = null },
-                Subtitles = new(false, false, 120, 40),
+                Caption = StudioProfiles.Default().Caption with { X = 250, OutlineColor = null },
+                Subtitles = new() { Enabled = false, EmojiEnabled = false, MarginV = 120, FontSize = 40 },
+                Layers = layers,
             };
-            profile.Layers[0] = profile.Layers[0] with { Fit = "cover", CornerRadius = 12 };
             ProfileFiles.Save(path, profile);
             var bytes = File.ReadAllBytes(path);
             await Assert.That(bytes[0]).IsEqualTo((byte)'{');
@@ -59,15 +62,16 @@ public sealed class ProfileTests
     [Arguments("shorts-profile", 1, 1080, "#000000", "contain", int.MaxValue)]
     public async Task InvalidProfilesAreRejected(string format, int version, int outputWidth, string color, string fit, int left)
     {
-        var profile = ShortsProfile.Default() with
+        var profile = StudioProfiles.Default() with
         {
             Format = format,
             SchemaVersion = version,
             OutputWidth = outputWidth,
             BackgroundColor = color,
         };
-        var first = profile.Layers[0];
-        profile.Layers[0] = first with { Fit = fit, Layout = first.Layout with { X = left } };
+        var layers = profile.Layers.ToArray();
+        layers[0] = layers[0] with { Fit = fit, Layout = layers[0].Layout with { X = left } };
+        profile = profile with { Layers = layers };
         await Assert.That(() => ProfileFiles.Validate(profile)).Throws<InvalidDataException>();
     }
 
@@ -120,7 +124,7 @@ public sealed class ProfileTests
         string path = Path.GetTempFileName();
         try
         {
-            ProfileFiles.Save(path, ShortsProfile.Default());
+            ProfileFiles.Save(path, StudioProfiles.Default());
             var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             json.Remove("format");
             await Assert.That(() => ProfileFiles.ReadProfile(json.ToJsonString())).Throws<JsonException>();

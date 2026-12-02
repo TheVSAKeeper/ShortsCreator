@@ -13,29 +13,37 @@ namespace ShortsCreator.Wpf.Scenes;
 
 public sealed partial class EditorSession : ObservableObject
 {
+    private const string PreparingPlayback = "Готовлю совместимый предпросмотр. Пробел отменяет подготовку.";
     private readonly SceneLibrary _library;
     private readonly ILogger<EditorSession> _logger;
     private readonly IFilePicker _files;
     private readonly IDialogService _dialogs;
+    private readonly ToolsSession? _tools;
+    private readonly StudioDiagnostics? _diagnostics;
+    private readonly IToolProcess? _process;
     private readonly Stack<ShortsProfile> _undo = new();
     private readonly Stack<ShortsProfile> _redo = new();
     private SourceVideo? _source;
     private CancellationTokenSource? _seek;
     private CancellationTokenSource? _playback;
     private bool _restoring, _settingPlaybackPosition;
-    private ShortsProfile _saved = ShortsProfile.Default();
+    private ShortsProfile _saved = StudioProfiles.Default();
     private string? _libraryName;
     private IReadOnlyList<ShortsProfile> _localScenes = [];
     private IReadOnlyList<ShortsProfile> _legacyScenes = [];
     private double _zoom;
 
     internal EditorSession(SceneLibrary library, ILogger<EditorSession> logger,
-        IFilePicker? files = null, IDialogService? dialogs = null)
+        IFilePicker? files = null, IDialogService? dialogs = null,
+        ToolsSession? tools = null, StudioDiagnostics? diagnostics = null, IToolProcess? process = null)
     {
         _library = library;
         _logger = logger;
         _files = files ?? new FilePicker();
         _dialogs = dialogs ?? new DialogService(new ModalHostViewModel());
+        _tools = tools;
+        _diagnostics = diagnostics;
+        _process = process;
         _profile = _saved;
         _layerNames = _profile.Layers.Select(layer => layer.Name).ToArray();
     }
@@ -85,7 +93,7 @@ public sealed partial class EditorSession : ObservableObject
 
     internal void PreviewLayer(SceneBox layout, SceneBox? crop = null)
     {
-        if (SelectedLayer < 0 || SelectedLayer >= Profile.Layers.Length)
+        if (SelectedLayer < 0 || SelectedLayer >= Profile.Layers.Count)
             return;
         var layers = Profile.Layers.ToArray();
         var layer = layers[SelectedLayer];
@@ -104,7 +112,7 @@ public sealed partial class EditorSession : ObservableObject
 
     private void Commit(ShortsProfile profile, int? selected = null)
     {
-        int selection = selected ?? Math.Clamp(SelectedLayer, 0, profile.Layers.Length - 1);
+        int selection = selected ?? Math.Clamp(SelectedLayer, 0, profile.Layers.Count - 1);
         _undo.Push(Profile);
         _redo.Clear();
         Profile = profile;
@@ -116,7 +124,7 @@ public sealed partial class EditorSession : ObservableObject
     {
         if (IsMoving || !_undo.TryPop(out var previous))
             return;
-        int selection = Math.Clamp(SelectedLayer, 0, previous.Layers.Length - 1);
+        int selection = Math.Clamp(SelectedLayer, 0, previous.Layers.Count - 1);
         _redo.Push(Profile);
         Profile = previous;
         SelectedLayer = selection;
@@ -127,7 +135,7 @@ public sealed partial class EditorSession : ObservableObject
     {
         if (IsMoving || !_redo.TryPop(out var next))
             return;
-        int selection = Math.Clamp(SelectedLayer, 0, next.Layers.Length - 1);
+        int selection = Math.Clamp(SelectedLayer, 0, next.Layers.Count - 1);
         _undo.Push(Profile);
         Profile = next;
         SelectedLayer = selection;
@@ -149,7 +157,7 @@ public sealed partial class EditorSession : ObservableObject
     internal void LoadSample(bool populated)
     {
         IsGallery = true;
-        SetProfile(ShortsProfile.Default(populated ? "Момент из записи" : "Новая сцена"));
+        SetProfile(StudioProfiles.Default(populated ? "Момент из записи" : "Новая сцена"));
         SavedScenes = populated ? [Profile] : [];
         SelectedScene = SavedScenes.FirstOrDefault();
         HasVideo = populated;
@@ -207,7 +215,7 @@ public sealed partial class EditorSession : ObservableObject
     {
         if (ConfirmDiscard())
         {
-            SetProfile(ShortsProfile.Default());
+            SetProfile(StudioProfiles.Default());
             Caption = "";
             Status = "Создана новая сцена.";
         }
@@ -288,22 +296,29 @@ public sealed partial class EditorSession : ObservableObject
         });
     }
 
-    [RelayCommand]
-    private async Task OpenVideoAsync()
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task OpenVideoAsync(CancellationToken token)
     {
         if (Busy)
             return;
         var path = _files.PickFile(new("Открыть видео", "Видео|*.mp4;*.mkv;*.mov;*.webm;*.avi|Все файлы|*.*"));
-        if (path is null)
-            return;
+        if (path is not null)
+            await OpenVideoFileAsync(path, token);
+    }
 
+    internal async Task<bool> OpenVideoFileAsync(string path, CancellationToken token)
+    {
+        if (Busy)
+            return false;
         Busy = true;
         StopMedia();
+        var operation = _diagnostics?.Start("Открытие записи");
         Status = "Читаю сведения о видео и первый кадр…";
         try
         {
-            var source = await VideoSource.InspectAsync(path, CancellationToken.None);
-            var frame = await VideoSource.FrameAsync(source, 0, CancellationToken.None);
+            var tools = _tools?.ResolveFfmpeg();
+            var source = await VideoSource.InspectAsync(path, token, tools, _process);
+            var frame = await VideoSource.FrameAsync(source, 0, token, tools, _diagnostics);
             _source = source;
             _restoring = true;
             Duration = source.Duration;
@@ -318,10 +333,26 @@ public sealed partial class EditorSession : ObservableObject
             Frame = frame;
             HasVideo = true;
             Status = "Видео готово. Отметьте границы клипа на таймлайне.";
+            Complete(operation, StudioOutcome.Succeeded, $"{source.Width} × {source.Height} · {Stamp(source.Duration)}");
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Status = "Открытие записи отменено.";
+            Complete(operation, StudioOutcome.Cancelled);
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception exception) when (exception.NativeErrorCode == 2)
+        {
+            Status = "Установите FFmpeg на странице «Инструменты» и откройте запись снова.";
+            Complete(operation, StudioOutcome.Failed, "Не найден ffprobe");
+            return false;
         }
         catch (Exception exception) when (IsOperationError(exception))
         {
-            ShowError(exception, "Не удалось открыть новое видео.");
+            Complete(operation, StudioOutcome.Failed, exception.GetType().Name);
+            Status = "Не удалось открыть запись. Проверьте формат и доступ к файлу.";
+            return false;
         }
         finally { Busy = false; }
     }
@@ -333,6 +364,7 @@ public sealed partial class EditorSession : ObservableObject
             return;
         Busy = true;
         StopMedia();
+        var operation = _diagnostics?.Start("Экспорт клипа");
         try
         {
             if (!TryGetClip(out double start, out double end))
@@ -343,20 +375,27 @@ public sealed partial class EditorSession : ObservableObject
                 DefaultExtension = ".mp4",
             });
             if (path is null)
+            {
+                Complete(operation, StudioOutcome.Cancelled);
                 return;
+            }
             if (string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Выберите отдельный файл для клипа, чтобы сохранить исходное видео.");
             Status = "Экспортирую клип…";
-            await VideoSource.ExportAsync(source, Profile, Caption, start, end, path, token);
+            await VideoSource.ExportAsync(source, Profile, Caption, start, end, path, token,
+                _tools?.ResolveFfmpeg(), _diagnostics);
             Status = $"Готово · {Path.GetFileName(path)}";
+            Complete(operation, StudioOutcome.Succeeded, $"{Profile.OutputWidth} × {Profile.OutputHeight} · {Stamp(end - start)}");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             Status = "Экспорт отменён.";
+            Complete(operation, StudioOutcome.Cancelled);
         }
         catch (Exception exception) when (IsOperationError(exception))
         {
             ShowError(exception, "Не удалось записать клип.");
+            Complete(operation, StudioOutcome.Failed, exception.GetType().Name);
         }
         finally { Busy = false; }
     }
@@ -398,6 +437,7 @@ public sealed partial class EditorSession : ObservableObject
         using var request = new CancellationTokenSource();
         _playback = request;
         IsPlaying = true;
+        string previousStatus = Status;
         try
         {
             await MediaPlayback.RunAsync(source, start, end, (frame, time) =>
@@ -408,7 +448,18 @@ public sealed partial class EditorSession : ObservableObject
                 _settingPlaybackPosition = true;
                 Position = time;
                 _settingPlaybackPosition = false;
-            }, request.Token);
+            }, request.Token, _tools?.ResolveFfmpeg(), _diagnostics, preparing =>
+            {
+                if (!ReferenceEquals(_playback, request))
+                    return;
+                if (preparing)
+                {
+                    PlayingFrame = null;
+                    Status = PreparingPlayback;
+                }
+                else if (Status == PreparingPlayback)
+                    Status = previousStatus;
+            });
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception exception) when (IsOperationError(exception))
@@ -448,6 +499,8 @@ public sealed partial class EditorSession : ObservableObject
         playback?.Cancel();
         IsPlaying = false;
         PlayingFrame = null;
+        if (Status == PreparingPlayback)
+            Status = "Подготовка предпросмотра остановлена.";
     }
 
     private void RequestFrame()
@@ -464,7 +517,7 @@ public sealed partial class EditorSession : ObservableObject
         try
         {
             await Task.Delay(TimeSpan.FromMilliseconds(90), request.Token);
-            Frame = await VideoSource.FrameAsync(source, position, request.Token);
+            Frame = await VideoSource.FrameAsync(source, position, request.Token, _tools?.ResolveFfmpeg(), _diagnostics);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception exception) when (IsOperationError(exception))
@@ -560,12 +613,19 @@ public sealed partial class EditorSession : ObservableObject
 
     private void ShowError(Exception exception, string prefix = "Действие не выполнено.")
     {
-        _logger.LogWarning(exception, "{Action}", prefix);
+        StudioEvents.ActionFailed(_logger, prefix, exception.GetType().Name);
         Status = exception is InvalidDataException or FormatException or InvalidOperationException
             ? $"{prefix} {exception.Message}" : $"{prefix} Проверьте формат файла и доступ к нему.";
     }
 
+    private void Complete(StudioOperation? operation, StudioOutcome outcome, string? context = null)
+    {
+        if (operation is { } current)
+            _diagnostics?.Complete(current, outcome, context);
+    }
+
     private static bool IsOperationError(Exception exception) =>
         exception is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or
-            InvalidOperationException or JsonException or System.ComponentModel.Win32Exception;
+            InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or ArgumentException or
+            KeyNotFoundException or OverflowException;
 }

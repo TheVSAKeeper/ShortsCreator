@@ -82,7 +82,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
         try
         {
             var profile = session.Profile;
-            var layer = profile.Layers[Math.Clamp(session.SelectedLayer, 0, profile.Layers.Length - 1)];
+            var layer = profile.Layers[Math.Clamp(session.SelectedLayer, 0, profile.Layers.Count - 1)];
             LayerName.Text = layer.Name;
             LayerVisible.IsChecked = layer.Visible;
             LayerCrop.Text = FormatBox(layer.Crop);
@@ -98,7 +98,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
             CaptionFont.Text = caption.FontName;
             CaptionSize.Text = caption.PixelSize.ToString(CultureInfo.InvariantCulture);
             CaptionX.Text = caption.X?.ToString(CultureInfo.InvariantCulture) ?? "";
-            CaptionY.Text = caption.Y.ToString(CultureInfo.InvariantCulture);
+            CaptionY.Text = (caption.Y ?? 350).ToString(CultureInfo.InvariantCulture);
             CaptionAlignment.SelectedValue = caption.Alignment;
             CaptionColor.Text = caption.TextColor;
             CaptionBackground.Text = caption.BackgroundColor;
@@ -119,7 +119,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
     private void OnLayerApply(object sender, RoutedEventArgs e) => Edit(session =>
     {
         var current = session.Profile;
-        int index = Math.Clamp(session.SelectedLayer, 0, current.Layers.Length - 1);
+        int index = Math.Clamp(session.SelectedLayer, 0, current.Layers.Count - 1);
         var layers = current.Layers.ToArray();
         layers[index] = layers[index] with
         {
@@ -130,7 +130,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
             Fit = (string)LayerFit.SelectedValue,
             CornerRadius = Number(LayerRadius),
             BorderWidth = Number(LayerBorder),
-            BorderColor = Optional(LayerBorderColor),
+            BorderColor = Optional(LayerBorderColor.Text),
             Vignette = LayerVignette.IsChecked == true,
         };
         session.Update(current with { Layers = layers }, index);
@@ -141,20 +141,22 @@ public partial class EditorView : UserControl, IView<EditorSession>
         var profile = session.Profile;
         var fullFrame = new SceneBox(0, 0, profile.SourceWidth, profile.SourceHeight);
         var layout = new SceneBox(0, 0, Math.Max(2, profile.OutputWidth / 2), Math.Max(2, profile.OutputHeight / 3));
-        var layer = new SceneLayer(Guid.NewGuid().ToString("N"), "Новый слой", true,
-            fullFrame, layout, "contain", 0, 0, null, false);
-        session.Update(profile with { Layers = [.. profile.Layers, layer] }, profile.Layers.Length);
+        var layer = new ShortsLayer
+        {
+            Id = Guid.NewGuid().ToString("N"), Name = "Новый слой", Crop = fullFrame, Layout = layout,
+        };
+        session.Update(profile with { Layers = [.. profile.Layers, layer] }, profile.Layers.Count);
     });
 
     private void OnLayerRemove(object sender, RoutedEventArgs e) => Edit(session =>
     {
-        if (session.Profile.Layers.Length == 1)
+        if (session.Profile.Layers.Count == 1)
             throw new InvalidDataException("Сохраните хотя бы один слой. Его можно скрыть.");
-        int index = Math.Clamp(session.SelectedLayer, 0, session.Profile.Layers.Length - 1);
+        int index = Math.Clamp(session.SelectedLayer, 0, session.Profile.Layers.Count - 1);
         session.Update(session.Profile with
         {
             Layers = session.Profile.Layers.Where((_, layerIndex) => layerIndex != index).ToArray(),
-        }, Math.Min(index, session.Profile.Layers.Length - 2));
+        }, Math.Min(index, session.Profile.Layers.Count - 2));
     });
 
     private void OnLayerOrder(object sender, RoutedEventArgs e) => Edit(session =>
@@ -171,10 +173,14 @@ public partial class EditorView : UserControl, IView<EditorSession>
     private void OnCaptionApply(object sender, RoutedEventArgs e) => Edit(session =>
         session.Update(session.Profile with
         {
-            Caption = new(CaptionVisible.IsChecked == true,
-                string.IsNullOrWhiteSpace(CaptionX.Text) ? null : Number(CaptionX), Number(CaptionY),
-                CaptionFont.Text.Trim(), Number(CaptionSize), (string)CaptionAlignment.SelectedValue,
-                CaptionColor.Text.Trim(), CaptionBackground.Text.Trim(), Optional(CaptionOutline)),
+            Caption = new()
+            {
+                Visible = CaptionVisible.IsChecked == true,
+                X = string.IsNullOrWhiteSpace(CaptionX.Text) ? null : Number(CaptionX),
+                Y = Number(CaptionY), FontName = CaptionFont.Text.Trim(), PixelSize = Number(CaptionSize),
+                Alignment = (string)CaptionAlignment.SelectedValue, TextColor = CaptionColor.Text.Trim(),
+                BackgroundColor = CaptionBackground.Text.Trim(), OutlineColor = Optional(CaptionOutline.Text),
+            },
         }));
 
     private void OnProfileApply(object sender, RoutedEventArgs e) => Edit(session =>
@@ -183,12 +189,28 @@ public partial class EditorView : UserControl, IView<EditorSession>
             Name = SceneName.Text.Trim(),
             Categories = SceneCategories.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             BackgroundColor = SceneBackground.Text.Trim(),
-            Subtitles = new(SubtitlesEnabled.IsChecked == true, SubtitlesEmoji.IsChecked == true,
-                Number(SubtitlesMargin), Number(SubtitlesSize)),
+            Subtitles = new()
+            {
+                Enabled = SubtitlesEnabled.IsChecked == true, EmojiEnabled = SubtitlesEmoji.IsChecked == true,
+                MarginV = Number(SubtitlesMargin), FontSize = Number(SubtitlesSize),
+            },
         }));
 
     private void OnZoom(object sender, RoutedEventArgs e) =>
         _session?.SetZoom(double.Parse((string)((MenuItem)sender).Tag, CultureInfo.InvariantCulture));
+
+    private void OnCameraPreset(object sender, RoutedEventArgs e) => Edit(session =>
+    {
+        bool visible = (string)((MenuItem)sender).Tag == "show";
+        var layers = session.Profile.Layers.ToArray();
+        int index = Array.FindIndex(layers, layer => layer.Id == "camera");
+        if (index < 0)
+            throw new InvalidDataException("В этой сцене нет слоя «Камера».");
+        if (layers[index].Visible == visible)
+            return;
+        layers[index] = layers[index] with { Visible = visible };
+        session.Update(session.Profile with { Layers = layers });
+    });
 
     private void OnLayerVisibility(object sender, RoutedEventArgs e)
     {
@@ -248,7 +270,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
         int selected = session.SelectedLayer;
         double grip = Math.Min(profile.OutputWidth, profile.OutputHeight) / 45d;
         int horizontal = 0, vertical = 0;
-        if (selected >= 0 && selected < profile.Layers.Length)
+        if (selected >= 0 && selected < profile.Layers.Count)
         {
             var box = SceneDrawing.ToRect(profile.Layers[selected].Layout);
             horizontal = NearEdge(point.X, box.Left, box.Right, grip);
@@ -257,7 +279,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
         if (horizontal == 0 || vertical == 0)
         {
             horizontal = vertical = 0;
-            selected = Array.FindLastIndex(profile.Layers, layer =>
+            selected = Array.FindLastIndex(profile.Layers.ToArray(), layer =>
                 layer.Visible && SceneDrawing.ToRect(layer.Layout).Contains(point));
         }
         session.SelectedLayer = selected;
@@ -475,5 +497,5 @@ public partial class EditorView : UserControl, IView<EditorSession>
     private static int Number(TextBox field) =>
         int.TryParse(field.Text, out int result) ? result : throw new FormatException("Введите целое число в поле размера или позиции.");
 
-    private static string? Optional(TextBox field) => string.IsNullOrWhiteSpace(field.Text) ? null : field.Text.Trim();
+    private static string? Optional(string text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

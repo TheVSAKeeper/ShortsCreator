@@ -17,7 +17,7 @@ public sealed class SourceSurface : FrameworkElement
         if (session.PreviewFrame is { } frame)
             dc.DrawImage(frame, new Rect(RenderSize));
         var profile = session.Profile;
-        if (session.SelectedLayer < 0 || session.SelectedLayer >= profile.Layers.Length)
+        if (session.SelectedLayer < 0 || session.SelectedLayer >= profile.Layers.Count)
             return;
         var layer = profile.Layers[session.SelectedLayer];
         var box = SceneDrawing.ToRect(layer.Crop.Scale(profile.SourceWidth, profile.SourceHeight,

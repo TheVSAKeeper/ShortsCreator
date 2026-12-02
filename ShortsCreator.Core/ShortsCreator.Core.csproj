@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <None Update="Python/transcribe.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Python/transcribe.py" LogicalName="ShortsCreator.Python.transcribe.py" />
   </ItemGroup>
 </Project>

@@ -13,7 +13,7 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
 {
     private static readonly string[] Pages =
         ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "settings-updates",
-            "settings-access", "settings-dialog", "neural", "tools", "diagnostics", "logs"];
+            "settings-access", "settings-dialog", "neural", "neural-results", "tools", "diagnostics", "logs"];
     private static readonly string[] Themes = ["dark", "light", "tarkov"];
 
     public string AppName => App.Product;
@@ -40,19 +40,20 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
         return settings;
     }
 
-    public Task ArrangeAsync()
+    public async Task ArrangeAsync()
     {
         foreach (var theme in arguments.Themes)
             if (ThemeManager.Find(theme) is null)
                 throw new ArgumentException($"Тема «{theme}» недоступна.");
         shell.Editor.LoadSample(false);
-        return Task.CompletedTask;
+        await shell.Tools.RefreshCommand.ExecuteAsync(null);
     }
 
     public async Task<GalleryShot> CaptureAsync(GalleryCase item, GalleryContext context)
     {
         string page = item.Name.StartsWith("editor", StringComparison.Ordinal) ? "editor"
-            : item.Name.StartsWith("settings", StringComparison.Ordinal) ? "settings" : item.Name;
+            : item.Name.StartsWith("settings", StringComparison.Ordinal) ? "settings"
+            : item.Name.StartsWith("neural", StringComparison.Ordinal) ? "neural" : item.Name;
         if (page == "editor")
             shell.Editor.LoadSample(item.Name != "editor-empty");
         if (!shell.NavigateByKey(page))
@@ -64,6 +65,15 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
                 "settings-access" => "access",
                 _ => "appearance",
             });
+        if (item.Name == "neural-results")
+            shell.Neural.LoadSample();
+        else if (item.Name == "neural")
+        {
+            shell.Neural.Clips = [];
+            shell.Neural.Selected = null;
+            shell.Neural.ShowInputs = true;
+            shell.Neural.Status = "Выберите запись, провайдера и папку для клипов.";
+        }
 
         await context.SettleAsync();
         if (item.Name == "settings-dialog")

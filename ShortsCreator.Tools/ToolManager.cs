@@ -27,6 +27,16 @@ public sealed class ToolManager
 
     public string ToolsDirectory { get; }
 
+    public (string Executable, string? Companion)? FindInstalled(string toolId)
+    {
+        var tool = FindTool(toolId);
+        string directory = GetInstallationDirectory(tool);
+        if (!Directory.Exists(directory))
+            return null;
+        try { return ToolInstaller.FindExecutables(tool, directory); }
+        catch (Exception error) when (IsOperationFailure(error)) { return null; }
+    }
+
     public Task<ToolsCatalogState> CheckAsync(CancellationToken cancellationToken = default) =>
         SerializeAsync(token => InspectCatalogAsync(checkReleases: true, token), cancellationToken);
 

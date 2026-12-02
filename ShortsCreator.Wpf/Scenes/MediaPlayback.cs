@@ -1,12 +1,43 @@
 ﻿using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.IO;
 
 namespace ShortsCreator.Wpf.Scenes;
 
 internal static class MediaPlayback
 {
     public static async Task RunAsync(SourceVideo source, double start, double end,
+        Action<ImageSource, double> update, CancellationToken token, FfmpegTools? tools = null,
+        StudioDiagnostics? diagnostics = null, Action<bool>? preparing = null)
+    {
+        double position = start;
+        try
+        {
+            await RunNativeAsync(source, start, end, (frame, time) =>
+            {
+                position = time;
+                update(frame, time);
+            }, token);
+            return;
+        }
+        catch (MediaUnavailableException) when (!token.IsCancellationRequested && position < end) { }
+
+        string proxy = Path.Combine(Path.GetTempPath(), $"shorts-preview-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            preparing?.Invoke(true);
+            try { await VideoSource.CreatePlaybackProxyAsync(source, position, end, proxy, token, tools, diagnostics); }
+            finally { preparing?.Invoke(false); }
+
+            var compatible = source with { Path = proxy, Duration = end - position };
+            await RunNativeAsync(compatible, 0, compatible.Duration,
+                (frame, time) => update(frame, position + time), token);
+        }
+        finally { File.Delete(proxy); }
+    }
+
+    private static async Task RunNativeAsync(SourceVideo source, double start, double end,
         Action<ImageSource, double> update, CancellationToken token)
     {
         var player = new MediaPlayer { ScrubbingEnabled = true };
@@ -19,6 +50,11 @@ internal static class MediaPlayback
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(20) };
         void Opened(object? sender, EventArgs args)
         {
+            if (!player.HasVideo || source.HasAudio && !player.HasAudio)
+            {
+                completion.TrySetException(new MediaUnavailableException(null));
+                return;
+            }
             player.Position = TimeSpan.FromSeconds(start);
             player.Play();
             timer.Start();
@@ -39,8 +75,7 @@ internal static class MediaPlayback
             completion.TrySetResult();
         }
         void Failed(object? sender, ExceptionEventArgs args) =>
-            completion.TrySetException(new InvalidOperationException(
-                "Windows не смог воспроизвести это видео со звуком.", args.ErrorException));
+            completion.TrySetException(new MediaUnavailableException(args.ErrorException));
 
         timer.Tick += Tick;
         player.MediaOpened += Opened;
@@ -61,4 +96,7 @@ internal static class MediaPlayback
             player.Close();
         }
     }
+
+    private sealed class MediaUnavailableException(Exception? cause)
+        : InvalidOperationException("Windows не смог воспроизвести видео со звуком.", cause);
 }

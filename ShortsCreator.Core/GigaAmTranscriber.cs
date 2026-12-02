@@ -21,7 +21,7 @@ public sealed class GigaAmTranscriber(GigaAmOptions? options = null, FfmpegTools
             string audio = Path.Combine(scratch.FullName, "audio.wav");
             string segments = Path.Combine(scratch.FullName, "segments.json");
             string script = _options.ScriptPath is { } path ? Path.GetFullPath(path)
-                : Path.Combine(AppContext.BaseDirectory, "Python", "transcribe.py");
+                : await ExtractScriptAsync(scratch.FullName, cancellationToken).ConfigureAwait(false);
             var extraction = await _process.RunAsync(new(FfmpegShortsRenderer.ToolPath(_tools.Ffmpeg),
                 ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file",
                  "-i", Path.GetFullPath(mediaPath), "-map", "0:a:0", "-af", "aresample=16000:async=1:first_pts=0",
@@ -52,6 +52,16 @@ public sealed class GigaAmTranscriber(GigaAmOptions? options = null, FfmpegTools
         {
             scratch.Delete(recursive: true);
         }
+    }
+
+    private static async Task<string> ExtractScriptAsync(string directory, CancellationToken token)
+    {
+        string path = Path.Combine(directory, "transcribe.py");
+        using var source = typeof(GigaAmTranscriber).Assembly.GetManifestResourceStream("ShortsCreator.Python.transcribe.py")
+            ?? throw new InvalidOperationException("The GigaAM script is missing from the application.");
+        await using var target = File.Create(path);
+        await source.CopyToAsync(target, token).ConfigureAwait(false);
+        return path;
     }
 
     private static bool IsInterval(double start, double end) =>

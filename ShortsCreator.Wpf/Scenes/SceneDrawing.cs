@@ -40,7 +40,7 @@ internal static class SceneDrawing
         var canvas = new Rect(0, 0, profile.OutputWidth, profile.OutputHeight);
         dc.DrawRectangle(Brushes.Black, null, canvas);
         dc.DrawRectangle(BrushFor(profile.BackgroundColor), null, canvas);
-        for (int i = 0; i < profile.Layers.Length; i++)
+        for (int i = 0; i < profile.Layers.Count; i++)
         {
             var layer = profile.Layers[i];
             if (!layer.Visible)
@@ -49,7 +49,7 @@ internal static class SceneDrawing
         }
 
         DrawCaption(dc, profile, caption);
-        if (selected >= 0 && selected < profile.Layers.Length)
+        if (selected >= 0 && selected < profile.Layers.Count)
         {
             var box = ToRect(profile.Layers[selected].Layout);
             double grip = Math.Min(profile.OutputWidth, profile.OutputHeight) / 60d;
@@ -60,7 +60,7 @@ internal static class SceneDrawing
         }
     }
 
-    private static void DrawLayer(DrawingContext dc, SceneLayer layer, ShortsProfile profile, ImageSource? frame, int index)
+    private static void DrawLayer(DrawingContext dc, ShortsLayer layer, ShortsProfile profile, ImageSource? frame, int index)
     {
         int width = frame is BitmapSource bitmap ? bitmap.PixelWidth : (int)(frame?.Width ?? profile.SourceWidth);
         int height = frame is BitmapSource image ? image.PixelHeight : (int)(frame?.Height ?? profile.SourceHeight);
@@ -129,7 +129,7 @@ internal static class SceneDrawing
         double height = profile.OutputHeight;
         double margin = Math.Min(40, width / 10);
         double padding = Math.Min(16, width / 10);
-        double y = Math.Clamp(style.Y, 0, height - 1);
+        double y = Math.Clamp(style.Y ?? 350, 0, height - 1);
         var foreground = BrushFor(style.TextColor);
         var caption = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(new FontFamily(style.FontName), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),

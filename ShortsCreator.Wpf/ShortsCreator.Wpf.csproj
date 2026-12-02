@@ -9,6 +9,10 @@
     <NoWarn>$(NoWarn);NETSDK1244</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../ShortsCreator.Core/ShortsCreator.Core.csproj" />
+    <Using Include="ShortsCreator.Core" />
+    <Using Include="ShortsCreator.Core.VideoRect" Alias="SceneBox" />
+    <ProjectReference Include="../ShortsCreator.Tools/ShortsCreator.Tools.csproj" />
     <PackageReference Include="KeepShell" Version="0.1.346" />
     <PackageReference Include="KeepShell.Automation" Version="0.1.346" />
     <PackageReference Include="KeepShell.Mcp" Version="0.1.343" />

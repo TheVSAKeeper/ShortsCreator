@@ -13,6 +13,25 @@ namespace ShortsCreator.Wpf.Tests;
 public sealed class EditorStateTests
 {
     [Test]
+    public async Task DiagnosticBundlePreservesOutcomesAndRedactsChildOutput()
+    {
+        var diagnostics = new StudioDiagnostics(NullLogger<StudioDiagnostics>.Instance);
+        diagnostics.Complete(diagnostics.Start("Проверка"), StudioOutcome.Succeeded, "640 × 360");
+        diagnostics.Complete(diagnostics.Start("Экспорт"), StudioOutcome.Cancelled);
+        diagnostics.ProcessFailed("ffmpeg.exe", 7,
+            "Could not read C:\\Private\\video.mp4\nAuthorization: Bearer private-token");
+        diagnostics.Complete(diagnostics.Start("Открытие"), StudioOutcome.Failed, "Неверный формат");
+        diagnostics.Complete(diagnostics.Start("Открытие"), StudioOutcome.Succeeded);
+        string text = diagnostics.Collect().Single().Text;
+        await Assert.That(text.Contains("Проверка – Готово", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(text.Contains("Экспорт – Отменено", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(text.Contains("Открытие – Готово", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(text.Contains("Предыдущий сбой – Открытие · Ошибка", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(text.Contains("ffmpeg · код 7", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(text.Contains("Private", StringComparison.OrdinalIgnoreCase)).IsFalse();
+    }
+
+    [Test]
     [Arguments("00:00:02.500", "5,75", 8.0, true, 2.5, 5.75)]
     [Arguments("1", "3.334", 3.3336, true, 1.0, 3.3336)]
     [Arguments("0", "9", 8.0, false, 0.0, 9.0)]
@@ -63,7 +82,7 @@ public sealed class EditorStateTests
         try
         {
             var library = new SceneLibrary(directory.FullName);
-            var first = ShortsProfile.Default("Монтаж");
+            var first = StudioProfiles.Default("Монтаж");
             library.Save(first, overwrite: false);
             await Assert.That(() => library.Save(first with { BackgroundColor = "#FFFFFF" }, overwrite: false))
                 .Throws<IOException>();
@@ -99,7 +118,7 @@ public sealed class EditorStateTests
     [Arguments(1080, 1920, 2000)]
     public async Task DrawCaptionClampsPanelWidthForNarrowOrLargeText(int outputWidth, int outputHeight, int pixelSize)
     {
-        var baseProfile = ShortsProfile.Default("Подпись");
+        var baseProfile = StudioProfiles.Default("Подпись");
         var profile = baseProfile with
         {
             OutputWidth = outputWidth,

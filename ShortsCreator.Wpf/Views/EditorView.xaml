@@ -21,6 +21,21 @@
             <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
             <Setter Property="FontSize" Value="{DynamicResource Font.Size.M}" />
         </Style>
+        <Style TargetType="local:ColorField" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="MinWidth" Value="108" />
+            <Setter Property="Margin" Value="0,0,6,4" />
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="16" Height="16" Background="{Binding Swatch}"
+                                    BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding Name}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
     <Grid Margin="14,6,14,10">
         <Grid.RowDefinitions>
@@ -56,7 +71,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="180" />
                 <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="280" MinWidth="180" />
+                <ColumnDefinition Width="320" MinWidth="180" />
             </Grid.ColumnDefinitions>
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -87,6 +102,11 @@
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
                           AutomationProperties.Name="Ширина панели правок" />
             <TabControl Grid.Column="2" x:Name="Inspector" AutomationProperties.Name="Параметры сцены">
+                <TabControl.Resources>
+                    <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+                        <Setter Property="Padding" Value="10,6" />
+                    </Style>
+                </TabControl.Resources>
                 <TabItem Header="Слои">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="10">
@@ -99,6 +119,9 @@
                                         <MenuItem Header="Удалить выбранный слой" Click="OnLayerRemove" />
                                         <MenuItem Header="Переместить ниже" Tag="-1" Click="OnLayerOrder" />
                                         <MenuItem Header="Переместить выше" Tag="1" Click="OnLayerOrder" />
+                                        <Separator />
+                                        <MenuItem Header="С вебкой" Tag="show" Click="OnCameraPreset" />
+                                        <MenuItem Header="Без вебки" Tag="hide" Click="OnCameraPreset" />
                                     </MenuItem>
                                 </Menu>
                                 <CheckBox x:Name="LayerVisible" Content="Виден" Click="OnLayerVisibility"
@@ -107,35 +130,35 @@
                             <TextBlock Text="Выбранный слой" Style="{StaticResource GroupTitle}" />
                             <TextBox x:Name="LayerName" AutomationProperties.Name="Название слоя" Style="{StaticResource Field}" />
                             <Expander Header="Геометрия и эффекты" Margin="0,6">
-                            <StackPanel>
-                            <TextBlock Text="Обрезка исходника" Style="{StaticResource GroupTitle}" />
-                            <TextBox x:Name="LayerCrop" AutomationProperties.Name="Обрезка исходника, X, Y, ширина, высота"
-                                     Style="{StaticResource Field}" />
-                            <TextBlock Text="Рамка на выходе" Style="{StaticResource GroupTitle}" />
-                            <TextBox x:Name="LayerLayout" AutomationProperties.Name="Рамка на выходе, X, Y, ширина, высота"
-                                     Style="{StaticResource Field}" />
-                            <TextBlock Text="X, Y, ширина, высота в пикселях" TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" />
-                            <TextBlock Text="Изображение и эффекты" Style="{StaticResource GroupTitle}" />
-                            <ComboBox x:Name="LayerFit" SelectedValuePath="Tag" AutomationProperties.Name="Вписывание слоя" Margin="0,0,6,6">
-                                <ComboBoxItem Content="Вписать целиком" Tag="contain" />
-                                <ComboBoxItem Content="Заполнить рамку" Tag="cover" />
-                            </ComboBox>
-                            <WrapPanel>
                                 <StackPanel>
-                                    <Label Content="Скругление" Target="{Binding ElementName=LayerRadius}" />
-                                    <TextBox x:Name="LayerRadius" Style="{StaticResource Field}" />
+                                    <TextBlock Text="Обрезка исходника" Style="{StaticResource GroupTitle}" />
+                                    <TextBox x:Name="LayerCrop" AutomationProperties.Name="Обрезка исходника, X, Y, ширина, высота"
+                                             Style="{StaticResource Field}" />
+                                    <TextBlock Text="Рамка на выходе" Style="{StaticResource GroupTitle}" />
+                                    <TextBox x:Name="LayerLayout" AutomationProperties.Name="Рамка на выходе, X, Y, ширина, высота"
+                                             Style="{StaticResource Field}" />
+                                    <TextBlock Text="X, Y, ширина, высота в пикселях" TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" />
+                                    <TextBlock Text="Изображение и эффекты" Style="{StaticResource GroupTitle}" />
+                                    <ComboBox x:Name="LayerFit" SelectedValuePath="Tag" AutomationProperties.Name="Вписывание слоя" Margin="0,0,6,6">
+                                        <ComboBoxItem Content="Вписать целиком" Tag="contain" />
+                                        <ComboBoxItem Content="Заполнить рамку" Tag="cover" />
+                                    </ComboBox>
+                                    <WrapPanel>
+                                        <StackPanel>
+                                            <Label Content="Скругление" Target="{Binding ElementName=LayerRadius}" />
+                                            <TextBox x:Name="LayerRadius" Style="{StaticResource Field}" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Label Content="Рамка, px" Target="{Binding ElementName=LayerBorder}" />
+                                            <TextBox x:Name="LayerBorder" Style="{StaticResource Field}" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Label Content="Цвет рамки" Target="{Binding ElementName=LayerBorderColor}" />
+                                            <local:ColorField x:Name="LayerBorderColor" />
+                                        </StackPanel>
+                                    </WrapPanel>
+                                    <CheckBox x:Name="LayerVignette" Content="Затемнить края" Margin="0,4" />
                                 </StackPanel>
-                                <StackPanel>
-                                    <Label Content="Рамка, px" Target="{Binding ElementName=LayerBorder}" />
-                                    <TextBox x:Name="LayerBorder" Style="{StaticResource Field}" />
-                                </StackPanel>
-                                <StackPanel>
-                                    <Label Content="Цвет рамки" Target="{Binding ElementName=LayerBorderColor}" />
-                                    <TextBox x:Name="LayerBorderColor" MinWidth="100" Style="{StaticResource Field}" />
-                                </StackPanel>
-                            </WrapPanel>
-                            <CheckBox x:Name="LayerVignette" Content="Затемнить края" Margin="0,4" />
-                            </StackPanel>
                             </Expander>
                             <Button Content="Применить к слою" Click="OnLayerApply" HorizontalAlignment="Left" />
                         </StackPanel>
@@ -173,15 +196,15 @@
                             <WrapPanel>
                                 <StackPanel>
                                     <Label Content="Цвет текста" Target="{Binding ElementName=CaptionColor}" />
-                                    <TextBox x:Name="CaptionColor" MinWidth="100" Style="{StaticResource Field}" />
+                                    <local:ColorField x:Name="CaptionColor" />
                                 </StackPanel>
                                 <StackPanel>
                                     <Label Content="Фон текста" Target="{Binding ElementName=CaptionBackground}" />
-                                    <TextBox x:Name="CaptionBackground" MinWidth="100" Style="{StaticResource Field}" />
+                                    <local:ColorField x:Name="CaptionBackground" />
                                 </StackPanel>
                                 <StackPanel>
                                     <Label Content="Цвет обводки" Target="{Binding ElementName=CaptionOutline}" />
-                                    <TextBox x:Name="CaptionOutline" MinWidth="100" Style="{StaticResource Field}" />
+                                    <local:ColorField x:Name="CaptionOutline" />
                                 </StackPanel>
                             </WrapPanel>
                             <TextBlock Text="Формат цветов #RRGGBB или #RRGGBBAA" TextWrapping="Wrap" Foreground="{DynamicResource Fg.Secondary}" />
@@ -197,7 +220,7 @@
                             <Label Content="Категории (по одной на строку)" Target="{Binding ElementName=SceneCategories}" />
                             <TextBox x:Name="SceneCategories" MinHeight="50" AcceptsReturn="True" Style="{StaticResource Field}" />
                             <Label Content="Цвет фона кадра" Target="{Binding ElementName=SceneBackground}" />
-                            <TextBox x:Name="SceneBackground" Style="{StaticResource Field}" />
+                            <local:ColorField x:Name="SceneBackground" HorizontalAlignment="Left" />
                             <TextBlock x:Name="FrameSizes" Margin="0,6" TextWrapping="Wrap" />
                             <TextBlock Text="Параметры субтитров для профиля" Style="{StaticResource GroupTitle}" TextWrapping="Wrap" />
                             <CheckBox x:Name="SubtitlesEnabled" Content="Включить субтитры" Margin="0,5" />
@@ -226,12 +249,12 @@
             </DockPanel>
             <StackPanel IsEnabled="{Binding CanEditTimeline}">
                 <DockPanel Margin="0,3">
-                    <TextBlock DockPanel.Dock="Left" Text="Обзор" VerticalAlignment="Center" Width="85" />
+                    <TextBlock DockPanel.Dock="Left" Text="Обзор" VerticalAlignment="Center" Width="112" />
                     <local:ClipTimeline x:Name="Overview" Height="50" Focusable="True" IsOverview="True"
                                         AutomationProperties.Name="Вся запись, позиция воспроизведения" />
                 </DockPanel>
                 <DockPanel Margin="0,0,0,5">
-                    <TextBlock DockPanel.Dock="Left" Text="Фрагмент" VerticalAlignment="Center" Width="85" />
+                    <TextBlock DockPanel.Dock="Left" Text="Фрагмент" VerticalAlignment="Center" Width="112" />
                     <local:ClipTimeline x:Name="Detail" Height="50" Focusable="True"
                                         AutomationProperties.Name="Шкала фрагмента, позиция воспроизведения"
                                         ToolTip="Потяните границу или сам выделенный фрагмент. Щелчок по нижней части шкалы перемещает курсор." />

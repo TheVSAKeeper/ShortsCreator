@@ -21,8 +21,20 @@ internal static class ProfileFiles
 
     public static ShortsProfile Read(string path) => ReadProfile(File.ReadAllText(path));
 
-    internal static ShortsProfile ReadProfile(string json) =>
-        Validate(JsonSerializer.Deserialize<ShortsProfile>(json, ProfileJson));
+    internal static ShortsProfile ReadProfile(string json)
+    {
+        var profile = JsonSerializer.Deserialize<ShortsProfile>(json, ProfileJson);
+        return Validate(profile is { Caption: { } caption, OutputWidth: >= 2, OutputHeight: >= 2 }
+            ? profile with
+            {
+                Caption = caption with { X = Clamp(caption.X, profile.OutputWidth), Y = Clamp(caption.Y, profile.OutputHeight) },
+                Categories = profile.Categories?.Where(category => !string.IsNullOrWhiteSpace(category)).ToArray() ?? [],
+            }
+            : profile);
+    }
+
+    private static int? Clamp(int? coordinate, int size) =>
+        coordinate is int value ? Math.Clamp(value, 0, size - 1) : null;
 
     public static ShortsProfile[] ReadLegacy(string path) => ReadLegacyJson(File.ReadAllText(path));
 
@@ -34,8 +46,8 @@ internal static class ProfileFiles
             .Select(scene => scene.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return scenes.Select(scene =>
         {
-            var profile = ShortsProfile.Default(ImportName(scene?.Name, names));
-            if (scene is null || scene.Crops?.Length != profile.Layers.Length || scene.Layout?.Length != profile.Layers.Length)
+            var profile = StudioProfiles.Default(ImportName(scene?.Name, names));
+            if (scene is null || scene.Crops?.Length != profile.Layers.Count || scene.Layout?.Length != profile.Layers.Count)
                 throw new InvalidDataException("В сцене WinForms должны быть четыре области обрезки и четыре рамки.");
             return Validate(profile with
             {
@@ -49,7 +61,7 @@ internal static class ProfileFiles
                 }).ToArray(),
                 Caption = profile.Caption with
                 {
-                    Visible = (scene.HiddenLayers & (1 << profile.Layers.Length)) == 0,
+                    Visible = (scene.HiddenLayers & (1 << profile.Layers.Count)) == 0,
                     X = scene.CaptionX,
                     Y = scene.CaptionY ?? profile.Caption.Y,
                 },
@@ -76,33 +88,13 @@ internal static class ProfileFiles
 
     public static ShortsProfile Validate(ShortsProfile? profile)
     {
-        if (profile is null || profile.SchemaVersion != 1 || profile.Format != "shorts-profile")
-            throw new InvalidDataException("Выберите профиль shorts-profile версии 1.");
-        if (string.IsNullOrWhiteSpace(profile.Name) || profile.Name.Length > 100)
-            throw new InvalidDataException("Укажите название сцены до 100 символов.");
-        if (!ValidDimension(profile.SourceWidth) || !ValidDimension(profile.SourceHeight) ||
-            !ValidDimension(profile.OutputWidth) || !ValidDimension(profile.OutputHeight))
-            throw new InvalidDataException("Ширина и высота кадра должны быть от 2 до 7680 пикселей.");
-        if (!ValidColor(profile.BackgroundColor) || profile.Categories is null || profile.Categories.Any(category => category is null))
-            throw new InvalidDataException("Проверьте цвет фона и список категорий.");
-        if (profile.Layers is not { Length: >= 1 and <= 16 })
-            throw new InvalidDataException("В профиле должно быть от 1 до 16 слоёв.");
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var layer in profile.Layers)
+        if (profile is null)
+            throw new InvalidDataException("Выберите профиль Shorts.");
+        try { profile.Validate(); }
+        catch (InvalidDataException exception)
         {
-            if (layer is null || string.IsNullOrWhiteSpace(layer.Id) || !ids.Add(layer.Id) || string.IsNullOrWhiteSpace(layer.Name)
-                || layer.Crop?.Fits(profile.SourceWidth, profile.SourceHeight) != true
-                || layer.Layout?.Fits(profile.OutputWidth, profile.OutputHeight) != true || layer.Fit is not ("contain" or "cover")
-                || layer.CornerRadius < 0 || layer.BorderWidth < 0 || !OptionalColor(layer.BorderColor))
-                throw new InvalidDataException("Проверьте имя и границы слоя, масштаб, рамку и скругление.");
+            throw new InvalidDataException("Проверьте название, размеры, границы слоёв и оформление профиля.", exception);
         }
-        var caption = profile.Caption;
-        if (caption is null || string.IsNullOrWhiteSpace(caption.FontName) || caption.PixelSize <= 0 ||
-            caption.Alignment is not ("left" or "center" or "right") || !ValidColor(caption.TextColor) ||
-            !ValidColor(caption.BackgroundColor) || !OptionalColor(caption.OutlineColor))
-            throw new InvalidDataException("Проверьте шрифт, размер, выравнивание и цвета подписи.");
-        if (profile.Subtitles is null || profile.Subtitles.MarginV < 0 || profile.Subtitles.FontSize <= 0)
-            throw new InvalidDataException("Проверьте отступ и размер субтитров.");
         return profile;
     }
 
@@ -127,9 +119,4 @@ internal static class ProfileFiles
         return Path.Combine(directory, key + ".shorts-profile.json");
     }
 
-    private static bool ValidDimension(int value) => value is >= 2 and <= 7680;
-    private static bool OptionalColor(string? color) => color is null || ValidColor(color);
-
-    private static bool ValidColor(string? color) =>
-        color is { Length: 7 or 9 } && color[0] == '#' && color.Skip(1).All(Uri.IsHexDigit);
 }
