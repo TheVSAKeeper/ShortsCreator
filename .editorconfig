@@ -1,4 +1,7 @@
-root = true
+﻿root = true
 
 [*]
 end_of_line = crlf
+
+[*.cmd]
+charset = utf-8
