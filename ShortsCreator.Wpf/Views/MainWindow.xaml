@@ -52,7 +52,8 @@
             <updates:UpdateBanner DataContext="{Binding Updates}" />
         </ks:ShellLayout.ContentBanner>
         <ks:ShellLayout.ContentOverlay>
-            <ks:ToastHost DataContext="{Binding Toasts}" />
+            <ks:ToastHost DataContext="{Binding Toasts}"
+                          Visibility="{Binding DataContext.Settings.Preferences.ShowToasts, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Shown}}" />
         </ks:ShellLayout.ContentOverlay>
         <ks:ShellLayout.StatusBar>
             <Border BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="0,1,0,0"

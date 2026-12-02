@@ -4,95 +4,301 @@
              xmlns:ks="https://schemas.keepshell.dev/wpf">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="Shown" />
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource Bg.Surface}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource Border.Subtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{DynamicResource Radius.M}" />
-            <Setter Property="Padding" Value="20" />
+        <Style x:Key="Section" TargetType="HeaderedContentControl" BasedOn="{StaticResource Form.Panel}">
+            <Setter Property="ks:Form.ResetCommand" Value="{Binding ResetSectionCommand}" />
+            <Setter Property="ks:Form.ResetHint" Value="Вернуть исходные значения этого раздела" />
         </Style>
-        <Style x:Key="Heading" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="{DynamicResource Font.Size.L}" />
+        <Style x:Key="Block" TargetType="TextBlock" BasedOn="{StaticResource Form.Label}">
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,0,0,12" />
             <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
+        <Style x:Key="Help" TargetType="TextBlock" BasedOn="{StaticResource Form.Hint}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,2,0,8" />
+        </Style>
+        <Style x:Key="Reset" TargetType="Button" BasedOn="{StaticResource Form.RowReset}">
+            <Setter Property="Command" Value="{Binding ResetFieldCommand}" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="ToolTip" Value="Вернуть исходное значение" />
+        </Style>
+        <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+            <Setter Property="Margin" Value="0,0,8,6" />
+        </Style>
+        <Style x:Key="SettingInput" TargetType="TextBox" BasedOn="{StaticResource TextBox.Form}">
+            <Setter Property="Margin" Value="0,4,0,6" />
+        </Style>
+        <DataTemplate x:Key="DataPath">
+            <StackPanel Margin="0,0,0,10">
+                <TextBlock Text="{Binding Name}" Style="{StaticResource Block}" />
+                <TextBlock Text="{Binding Key}" Style="{StaticResource Help}" />
+                <WrapPanel>
+                    <Button Content="Открыть" Style="{StaticResource Action}" CommandParameter="{Binding Key}"
+                            Command="{Binding DataContext.OpenPathCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    <Button Content="Копировать путь" Style="{StaticResource Action}" CommandParameter="{Binding Key}"
+                            Command="{Binding DataContext.CopyPathCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                </WrapPanel>
+            </StackPanel>
+        </DataTemplate>
     </UserControl.Resources>
-    <Grid Margin="18,12,18,14">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
-        <ks:SettingsRail Sections="{Binding Sections}" NavWidth="230" />
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Margin="14,0,0,0">
-            <StackPanel MaxWidth="800" HorizontalAlignment="Stretch">
-                <Border Style="{StaticResource Card}"
-                        Visibility="{Binding Sections[appearance].IsSelected, Converter={StaticResource Shown}}">
-                    <StackPanel>
-                        <TextBlock Text="Оформление" Style="{StaticResource Heading}" />
-                        <ks:ThemeSwitcher DataContext="{Binding Theme}" ShowPreviews="True" />
-                        <ks:ThemePacksView DataContext="{Binding ThemePacks}" Margin="0,10,0,0" />
-                        <Separator Margin="0,16" />
-                        <ks:FontScaleField Scale="{Binding FontScale}" Hint="Размер текста во всей студии. 100% – стандартный размер." />
-                        <Button Content="Сбросить оформление" Command="{Binding ResetAppearanceCommand}"
-                                HorizontalAlignment="Left" Margin="0,14,0,0" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}"
-                        Visibility="{Binding Sections[updates].IsSelected, Converter={StaticResource Shown}}">
-                    <StackPanel>
-                        <TextBlock Text="Обновления" Style="{StaticResource Heading}" />
-                        <StackPanel DataContext="{Binding Updates}">
-                            <TextBlock Text="{Binding CurrentVersion, StringFormat='Установлена версия {0}'}"
-                                       FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,6"
-                                       AutomationProperties.LiveSetting="Polite" />
-                            <ProgressBar Value="{Binding Progress, Mode=OneWay}" Maximum="100" Height="8" Margin="0,4,0,8"
-                                         AutomationProperties.Name="Ход загрузки"
-                                         Visibility="{Binding IsDownloading, Converter={StaticResource Shown}}" />
-                            <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="{DynamicResource State.ErrorText}" />
-                            <TextBlock Text="{Binding LastCheckText, StringFormat='Последняя проверка · {0}'}" Margin="0,3,0,8" />
+    <Grid Margin="20,10,16,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+            <TextBlock Text="Настройки" FontSize="{DynamicResource Font.Size.XL}" FontWeight="Bold"
+                       AutomationProperties.HeadingLevel="Level1" Margin="0,0,12,0"
+                       Visibility="{Binding Preferences.ShowPageHeading, Converter={StaticResource Shown}}" />
+            <TextBlock Text="Изменения сохраняются автоматически." Style="{StaticResource Help}" VerticalAlignment="Center" />
+        </WrapPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" MaxWidth="840" />
+            </Grid.ColumnDefinitions>
+            <ks:SettingsRail x:Name="SettingsNavigation" Sections="{Binding Sections}" NavWidth="{Binding NavigationWidth}" />
+            <ScrollViewer x:Name="Cards" Grid.Column="1" Margin="16,0,0,0" Padding="0,0,8,2"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Grid x:Name="CardHost">
+                    <HeaderedContentControl Header="Оформление" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="appearance"
+                                            Visibility="{Binding Sections[appearance].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Reset}" CommandParameter="theme"
+                                        AutomationProperties.Name="Сбросить тему" />
+                                <TextBlock Tag="themes" Text="Темы и каталог" Style="{StaticResource Block}" />
+                            </DockPanel>
+                            <TextBlock Text="Выберите палитру или используйте тему Windows." Style="{StaticResource Help}" />
+                            <ks:ThemeSwitcher DataContext="{Binding Theme}" ShowPreviews="True" />
+                            <DockPanel Margin="0,6,0,0">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Reset}" CommandParameter="theme-updates"
+                                        AutomationProperties.Name="Сбросить автообновление тем" VerticalAlignment="Bottom" />
+                                <ks:ThemePacksView DataContext="{Binding ThemePacks}" />
+                            </DockPanel>
+                            <Separator Margin="0,12" />
+                            <TextBlock Tag="interface" Text="Масштаб и уведомления" Style="{StaticResource Block}" />
+                            <ks:FontScaleField Scale="{Binding FontScale}" Hint="Размер текста во всей студии. 100% – стандартный размер." />
+                            <Button Style="{StaticResource Reset}" CommandParameter="font" HorizontalAlignment="Right"
+                                    AutomationProperties.Name="Сбросить масштаб шрифта" />
+                            <WrapPanel Margin="0,5,0,0">
+                                <CheckBox Content="Показывать всплывающие уведомления" IsChecked="{Binding Preferences.ShowToasts}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="toasts" AutomationProperties.Name="Сбросить уведомления" />
+                            </WrapPanel>
+                            <TextBlock Text="Сообщения о событиях в углу окна. Состояние операций остаётся в нижней панели." Style="{StaticResource Help}" />
                             <WrapPanel>
-                                <Button Content="Проверить обновления" Command="{Binding CheckNowCommand}"
-                                        IsEnabled="{Binding CanCheck}" Margin="0,0,8,6" />
-                                <Button Content="Отменить проверку" Command="{Binding CheckNowCancelCommand}"
-                                        Visibility="{Binding CheckNowCommand.IsRunning, Converter={StaticResource Shown}}" Margin="0,0,8,6" />
+                                <CheckBox Content="Показывать заголовок настроек" IsChecked="{Binding Preferences.ShowPageHeading}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="headings" AutomationProperties.Name="Сбросить видимость заголовка настроек" />
                             </WrapPanel>
                         </StackPanel>
-                        <WrapPanel DataContext="{Binding UpdateActions}" Margin="0,0,0,6">
-                            <Button Content="Что изменилось" Command="{Binding OpenNotesCommand}"
-                                    Visibility="{Binding CanOpenNotes, Converter={StaticResource Shown}}" Margin="0,0,8,6" />
-                            <Button Content="Скачать" Command="{Binding DownloadCommand}"
-                                    Visibility="{Binding CanDownload, Converter={StaticResource Shown}}" Margin="0,0,8,6" />
-                            <Button Content="Отменить загрузку" Command="{Binding CancelLoadingCommand}"
-                                    Visibility="{Binding IsDownloading, Converter={StaticResource Shown}}" Margin="0,0,8,6" />
-                            <Button Content="Перезапустить и установить" Command="{Binding ApplyCommand}"
-                                    Visibility="{Binding CanApply, Converter={StaticResource Shown}}" Margin="0,0,8,6" />
-                        </WrapPanel>
-                        <StackPanel DataContext="{Binding Updates}">
-                            <Separator Margin="0,8" />
-                            <CheckBox Content="Проверять автоматически" IsChecked="{Binding AutomaticCheckEnabled}" />
-                            <Label Target="{Binding ElementName=UpdateMode}" Content="При выходе новой версии" Margin="0,6,0,0" />
-                            <ComboBox x:Name="UpdateMode" ItemsSource="{Binding ApplyModes}" SelectedValuePath="Mode"
-                                      DisplayMemberPath="Title" SelectedValue="{Binding ApplyMode}" HorizontalAlignment="Left" />
-                            <CheckBox IsChecked="{Binding AllowFrameworkDependentUpdate}" Margin="0,10,0,0">
-                                <TextBlock Text="Разрешить обновления, которым нужна установленная среда .NET" TextWrapping="Wrap" />
-                            </CheckBox>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Запуск" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="startup"
+                                            Visibility="{Binding Sections[startup].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <Label Target="{Binding ElementName=StartupPage}" Content="Стартовая страница" />
+                            <TextBlock Text="Этот раздел откроется при следующем запуске студии." Style="{StaticResource Help}" />
+                            <WrapPanel>
+                                <ComboBox x:Name="StartupPage" ItemsSource="{Binding StartPages}" DisplayMemberPath="Name"
+                                          SelectedValuePath="Key" SelectedValue="{Binding Preferences.StartupPage}" MinWidth="180" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="start" AutomationProperties.Name="Сбросить стартовую страницу" />
+                            </WrapPanel>
                         </StackPanel>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource Card}"
-                        Visibility="{Binding Sections[access].IsSelected, Converter={StaticResource Shown}}">
-                    <StackPanel>
-                        <TextBlock Text="Доступ для агентов" Style="{StaticResource Heading}" />
-                        <CheckBox Content="Включить локальный MCP для чтения" IsChecked="{Binding Mcp.Enabled}" />
-                        <Label Content="_Порт" Target="{Binding ElementName=McpPort}" Margin="0,4,0,0" />
-                        <TextBox x:Name="McpPort" Text="{Binding Mcp.Port}" Width="110" HorizontalAlignment="Left" />
-                        <Button Content="Копировать токен" Command="{Binding CopyMcpTokenCommand}"
-                                IsEnabled="{Binding Mcp.EffectiveEnabled}" HorizontalAlignment="Left" Margin="0,10,0,0" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Редактор и экспорт" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="editor"
+                                            Visibility="{Binding Sections[editor].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <Label Tag="scene" Target="{Binding ElementName=DefaultScene}" Content="Стартовая сцена" />
+                            <TextBlock Text="Сцена из библиотеки открывается при запуске и служит шаблоном для новых сцен." Style="{StaticResource Help}" />
+                            <StackPanel>
+                                <ComboBox x:Name="DefaultScene" ItemsSource="{Binding Scenes}" DisplayMemberPath="Name"
+                                          SelectedValuePath="Key" SelectedValue="{Binding SceneKey}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="editor-scene" HorizontalAlignment="Right"
+                                        AutomationProperties.Name="Сбросить стартовую сцену" />
+                            </StackPanel>
+                            <Separator Margin="0,10" />
+                            <Label Tag="export" Target="{Binding ElementName=ExportPath}" Content="Папка экспорта видео" />
+                            <TextBlock Text="Открывается в диалоге сохранения MP4. Пустое поле оставляет выбор папки Windows." Style="{StaticResource Help}" />
+                            <TextBox x:Name="ExportPath" Text="{Binding Preferences.ExportDirectory}" Style="{StaticResource SettingInput}" />
+                            <WrapPanel>
+                                <Button Content="Выбрать папку…" Style="{StaticResource Action}" Command="{Binding PickDirectoryCommand}" CommandParameter="editor-export" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="editor-export" AutomationProperties.Name="Сбросить папку экспорта" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Нейро-нарезка" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="neural"
+                                            Visibility="{Binding Sections[neural].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel IsEnabled="{Binding Neural.IsIdle}">
+                            <Label Tag="providers" Target="{Binding ElementName=Provider}" Content="Провайдер" />
+                            <TextBlock Text="Для поиска моментов провайдер получает расшифровку и временные метки. Если сохранённый CLI недоступен, студия выбирает доступного провайдера." Style="{StaticResource Help}" />
+                            <WrapPanel>
+                                <ComboBox x:Name="Provider" ItemsSource="{Binding Neural.Providers}" SelectedItem="{Binding Neural.Provider}" DisplayMemberPath="Name" MinWidth="160" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="provider" AutomationProperties.Name="Сбросить провайдера" />
+                            </WrapPanel>
+                            <Button Content="Найти локальные CLI" Command="{Binding Neural.RefreshProvidersCommand}" Style="{StaticResource Action}"
+                                    HorizontalAlignment="Left" Margin="0,8,0,6" />
+                            <TextBlock Text="{Binding Neural.ProviderStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                            <Label Target="{Binding ElementName=NeuralModel}" Content="Модель API" />
+                            <TextBlock Text="Пустое поле использует модель провайдера по умолчанию. Ключ API между запусками не сохраняется." Style="{StaticResource Help}" />
+                            <TextBox x:Name="NeuralModel" Text="{Binding Neural.Model}" Style="{StaticResource SettingInput}" />
+                            <Button Style="{StaticResource Reset}" CommandParameter="model" HorizontalAlignment="Right" AutomationProperties.Name="Сбросить модель" />
+                            <Separator Margin="0,10" />
+                            <Label Tag="clips" Target="{Binding ElementName=ClipsPath}" Content="Папка для клипов" />
+                            <TextBox x:Name="ClipsPath" Text="{Binding Neural.OutputDirectory}" Style="{StaticResource SettingInput}" />
+                            <WrapPanel>
+                                <Button Content="Выбрать папку…" Style="{StaticResource Action}" Command="{Binding PickDirectoryCommand}" CommandParameter="clips" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="clips" AutomationProperties.Name="Сбросить папку клипов" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Инструменты" Style="{StaticResource Form.Panel}"
+                                            Visibility="{Binding Sections[tools].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <TextBlock Text="Где искать зависимости" Style="{StaticResource Block}" />
+                            <TextBlock Text="Автопоиск использует каталог данных студии и системные установки. Режим рядом с приложением хранит инструменты и модели в папке tools рядом с исполняемым файлом." Style="{StaticResource Help}" />
+                            <WrapPanel IsEnabled="{Binding Tools.CanCheck}" Margin="0,2,0,10">
+                                <RadioButton GroupName="SettingsToolLocation" Content="Автопоиск" IsChecked="{Binding Tools.Automatic, Mode=OneWay}"
+                                             Command="{Binding Tools.UseAutomaticCommand}" Margin="0,0,12,6" />
+                                <RadioButton GroupName="SettingsToolLocation" Content="Рядом с приложением" IsChecked="{Binding Tools.Portable, Mode=OneWay}"
+                                             Command="{Binding Tools.UsePortableCommand}" />
+                            </WrapPanel>
+                            <WrapPanel>
+                                <Button Content="Управление инструментами" Style="{StaticResource Action}" Command="{Binding NavigateCommand}" CommandParameter="tools" />
+                                <Button Content="Открыть диагностику" Style="{StaticResource Action}" Command="{Binding NavigateCommand}" CommandParameter="diagnostics" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Обновления" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="updates"
+                                            Visibility="{Binding Sections[updates].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <TextBlock Tag="update-status" Text="Версия и состояние" Style="{StaticResource Block}" />
+                            <TextBlock Text="{Binding Updates.CurrentVersion, StringFormat='Установлена версия {0}'}" />
+                            <TextBlock Text="{Binding Updates.StatusText}" Style="{StaticResource Help}" AutomationProperties.LiveSetting="Polite" />
+                            <ProgressBar Value="{Binding Updates.Progress, Mode=OneWay}" Maximum="100" Height="8" Margin="0,4,0,8"
+                                         AutomationProperties.Name="Ход загрузки"
+                                         Visibility="{Binding Updates.IsDownloading, Converter={StaticResource Shown}}" />
+                            <TextBlock Text="{Binding Updates.Error}" Foreground="{DynamicResource State.ErrorText}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Updates.LastCheckText, StringFormat='Последняя проверка · {0}'}" Style="{StaticResource Help}" />
+                            <WrapPanel>
+                                <Button Content="Проверить сейчас" Style="{StaticResource Action}" Command="{Binding Updates.CheckNowCommand}" IsEnabled="{Binding Updates.CanCheck}" />
+                                <Button Content="Отменить проверку" Style="{StaticResource Action}" Command="{Binding Updates.CheckNowCancelCommand}"
+                                        Visibility="{Binding Updates.CheckNowCommand.IsRunning, Converter={StaticResource Shown}}" />
+                                <Button Content="Что изменилось" Style="{StaticResource Action}" Command="{Binding UpdateActions.OpenNotesCommand}"
+                                        Visibility="{Binding UpdateActions.CanOpenNotes, Converter={StaticResource Shown}}" />
+                                <Button Content="Скачать" Style="{StaticResource Action}" Command="{Binding UpdateActions.DownloadCommand}"
+                                        Visibility="{Binding UpdateActions.CanDownload, Converter={StaticResource Shown}}" />
+                                <Button Content="Отменить загрузку" Style="{StaticResource Action}" Command="{Binding UpdateActions.CancelLoadingCommand}"
+                                        Visibility="{Binding UpdateActions.IsDownloading, Converter={StaticResource Shown}}" />
+                                <Button Content="Перезапустить и установить" Style="{StaticResource Action}" Command="{Binding UpdateActions.ApplyCommand}"
+                                        Visibility="{Binding UpdateActions.CanApply, Converter={StaticResource Shown}}" />
+                            </WrapPanel>
+                            <WrapPanel Visibility="{Binding Updates.HasSkippedVersion, Converter={StaticResource Shown}}" Margin="0,6,0,0">
+                                <TextBlock Text="{Binding Updates.SkippedVersion, StringFormat='Пропущена версия {0}'}" VerticalAlignment="Center" Margin="0,0,8,6" />
+                                <Button Content="Сбросить пропуск" Style="{StaticResource Action}" Command="{Binding Updates.ResetSkippedCommand}" />
+                            </WrapPanel>
+                            <Separator Margin="0,10" />
+                            <TextBlock Tag="update-policy" Text="Проверка и источник" Style="{StaticResource Block}" />
+                            <WrapPanel>
+                                <CheckBox Content="Проверять автоматически" IsChecked="{Binding Updates.AutomaticCheckEnabled}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="update-auto" AutomationProperties.Name="Сбросить автоматическую проверку" />
+                            </WrapPanel>
+                            <Label Target="{Binding ElementName=UpdateInterval}" Content="Интервал проверки, часы" />
+                            <WrapPanel>
+                                <TextBox x:Name="UpdateInterval" Text="{Binding Updates.CheckIntervalHours, ValidatesOnExceptions=True}" Width="120" Style="{StaticResource SettingInput}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="update-interval" AutomationProperties.Name="Сбросить интервал проверки" />
+                            </WrapPanel>
+                            <Label Target="{Binding ElementName=UpdateMode}" Content="При выходе новой версии" />
+                            <ComboBox x:Name="UpdateMode" ItemsSource="{Binding Updates.ApplyModes}" SelectedValuePath="Mode"
+                                      DisplayMemberPath="Title" SelectedValue="{Binding Updates.ApplyMode}" />
+                            <Button Style="{StaticResource Reset}" CommandParameter="update-mode" HorizontalAlignment="Right" AutomationProperties.Name="Сбросить режим установки" />
+                            <TextBlock Text="Автоустановка загружает подходящую сборку в фоне, проверяет контрольную сумму и устанавливает её после закрытия студии." Style="{StaticResource Help}" />
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Reset}" CommandParameter="update-runtime" AutomationProperties.Name="Сбросить разрешение обновлений для .NET" />
+                                <CheckBox IsChecked="{Binding Updates.AllowFrameworkDependentUpdate}">
+                                    <TextBlock Text="Разрешить обновления, которым нужна установленная среда .NET" TextWrapping="Wrap" />
+                                </CheckBox>
+                            </DockPanel>
+                            <Label Target="{Binding ElementName=UpdateRepository}" Content="Репозиторий обновлений" Margin="0,6,0,0" />
+                            <TextBlock Text="{Binding Updates.DefaultRepository, StringFormat='Пустое поле использует {0}.'}" Style="{StaticResource Help}" />
+                            <TextBlock Text="Используйте формат владелец/репозиторий. Меняйте источник только если доверяете его выпускам." Style="{StaticResource Help}" />
+                            <TextBox x:Name="UpdateRepository" Text="{Binding Updates.RepositoryOverride}" Style="{StaticResource SettingInput}" />
+                            <TextBlock Text="Укажите владельца и имя репозитория через косую черту."
+                                       Foreground="{DynamicResource State.ErrorText}" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Updates.IsRepositoryOverrideValid}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Style="{StaticResource Reset}" CommandParameter="update-repository" HorizontalAlignment="Right" AutomationProperties.Name="Сбросить репозиторий" />
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Файлы и хранение" Style="{StaticResource Form.Panel}"
+                                            Visibility="{Binding Sections[storage].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <TextBlock Tag="location" Text="Расположение данных" Style="{StaticResource Block}" />
+                            <TextBlock Text="{Binding StorageMode, StringFormat='Сейчас · {0}'}" />
+                            <TextBlock Text="{Binding Storage.DataDirectory}" Style="{StaticResource Help}" />
+                            <TextBlock Text="{Binding OtherStorage, StringFormat='Другое расположение · {0}'}" />
+                            <TextBlock Text="{Binding OtherDirectory}" Style="{StaticResource Help}" />
+                            <TextBlock Text="Для смены расположения студия перезапустится. Можно скопировать данные или оставить их в текущей папке." Style="{StaticResource Help}" />
+                            <WrapPanel>
+                                <Button Content="Сменить и скопировать…" Style="{StaticResource Action}" Command="{Binding ChangeStorageCommand}" CommandParameter="copy" />
+                                <Button Content="Сменить без копирования…" Style="{StaticResource Action}" Command="{Binding ChangeStorageCommand}" CommandParameter="switch" />
+                            </WrapPanel>
+                            <Separator Margin="0,10" />
+                            <TextBlock Tag="paths" Text="Пути к файлам" Style="{StaticResource Block}" />
+                            <ItemsControl ItemsSource="{Binding DataPaths}" ItemTemplate="{StaticResource DataPath}" />
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Header="Доступ для агентов" Style="{StaticResource Section}" ks:Form.ResetCommandParameter="access"
+                                            Visibility="{Binding Sections[access].IsSelected, Converter={StaticResource Shown}}">
+                        <StackPanel>
+                            <TextBlock Tag="server" Text="Сервер и разрешения" Style="{StaticResource Block}" />
+                            <TextBlock Text="MCP работает только на этом компьютере и требует токен. Агент с токеном может читать данные интерфейса и открывать страницы студии." Style="{StaticResource Help}" />
+                            <WrapPanel>
+                                <CheckBox Content="Включить локальный MCP" IsChecked="{Binding Mcp.Preferences.Enabled}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="mcp-enabled" AutomationProperties.Name="Сбросить запуск MCP" />
+                            </WrapPanel>
+                            <DockPanel Margin="0,6,0,0">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Reset}" CommandParameter="mcp-actions" AutomationProperties.Name="Сбросить разрешение на управление" />
+                                <CheckBox IsChecked="{Binding Mcp.Preferences.AllowMutations}" IsEnabled="{Binding Mcp.CanAllowMutations}">
+                                    <TextBlock Text="Разрешить агенту управлять студией" TextWrapping="Wrap" />
+                                </CheckBox>
+                            </DockPanel>
+                            <TextBlock Text="Агент сможет нажимать кнопки, вводить текст и менять настройки через интерфейс. При запуске от администратора управление недоступно." Style="{StaticResource Help}" />
+                            <Label Target="{Binding ElementName=McpPort}" Content="Порт" />
+                            <WrapPanel>
+                                <TextBox x:Name="McpPort" Text="{Binding Mcp.PortText}" Width="120" Style="{StaticResource SettingInput}" />
+                                <Button Style="{StaticResource Reset}" CommandParameter="mcp-port" AutomationProperties.Name="Сбросить порт MCP" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding Mcp.PortError}" Foreground="{DynamicResource State.ErrorText}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Mcp.Status}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" FontWeight="SemiBold" Margin="0,6,0,2" />
+                            <TextBlock Text="{Binding Mcp.ErrorHint}" Foreground="{DynamicResource State.ErrorText}" TextWrapping="Wrap" />
+                            <WrapPanel Margin="0,5,0,0">
+                                <Button Content="Повторить запуск" Style="{StaticResource Action}" Command="{Binding Mcp.RetryCommand}"
+                                        Visibility="{Binding Mcp.CanRetry, Converter={StaticResource Shown}}" />
+                                <Button Content="Обновить токен" Style="{StaticResource Action}" Command="{Binding Mcp.RefreshTokenCommand}" />
+                                <Button Content="Копировать токен" Style="{StaticResource Action}" Command="{Binding Mcp.CopyTokenCommand}" />
+                            </WrapPanel>
+                            <TextBlock Text="После обновления токена клиентам нужно заново настроить подключение. Делитесь токеном только с доверенными клиентами." Style="{StaticResource Help}" />
+                            <Separator Margin="0,10" />
+                            <TextBlock Tag="connection" Text="Подключение клиента" Style="{StaticResource Block}" />
+                            <Label Target="{Binding ElementName=McpFormat}" Content="Формат настройки" />
+                            <ComboBox x:Name="McpFormat" ItemsSource="{Binding Mcp.Formats}" SelectedIndex="{Binding Mcp.SelectedFormat}" HorizontalAlignment="Left" MinWidth="170" />
+                            <TextBox Text="{Binding Mcp.Preview, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Style="{StaticResource SettingInput}"
+                                     FontFamily="{DynamicResource Font.Mono}" AutomationProperties.Name="Предпросмотр конфигурации без токена" />
+                            <TextBlock Text="{Binding Mcp.ConnectionHint}" Style="{StaticResource Help}" />
+                            <Button Content="Копировать конфигурацию" Style="{StaticResource Action}" Command="{Binding Mcp.CopyConnectionCommand}" HorizontalAlignment="Left" />
+                            <TextBlock Text="{Binding Mcp.ClipboardStatus}" Style="{StaticResource Help}" AutomationProperties.LiveSetting="Polite" />
+                        </StackPanel>
+                    </HeaderedContentControl>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </UserControl>

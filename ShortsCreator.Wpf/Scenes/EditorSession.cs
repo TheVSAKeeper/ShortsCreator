@@ -21,13 +21,14 @@ public sealed partial class EditorSession : ObservableObject
     private readonly ToolsSession? _tools;
     private readonly StudioDiagnostics? _diagnostics;
     private readonly IToolProcess? _process;
+    private readonly StudioPreferences? _preferences;
     private readonly Stack<ShortsProfile> _undo = new();
     private readonly Stack<ShortsProfile> _redo = new();
     private SourceVideo? _source;
     private CancellationTokenSource? _seek;
     private CancellationTokenSource? _playback;
     private bool _restoring, _settingPlaybackPosition;
-    private ShortsProfile _saved = StudioProfiles.Default();
+    private ShortsProfile _saved;
     private string? _libraryName;
     private IReadOnlyList<ShortsProfile> _localScenes = [];
     private IReadOnlyList<ShortsProfile> _legacyScenes = [];
@@ -35,7 +36,8 @@ public sealed partial class EditorSession : ObservableObject
 
     internal EditorSession(SceneLibrary library, ILogger<EditorSession> logger,
         IFilePicker? files = null, IDialogService? dialogs = null,
-        ToolsSession? tools = null, StudioDiagnostics? diagnostics = null, IToolProcess? process = null)
+        ToolsSession? tools = null, StudioDiagnostics? diagnostics = null, IToolProcess? process = null,
+        StudioPreferences? preferences = null)
     {
         _library = library;
         _logger = logger;
@@ -44,7 +46,8 @@ public sealed partial class EditorSession : ObservableObject
         _tools = tools;
         _diagnostics = diagnostics;
         _process = process;
-        _profile = _saved;
+        _preferences = preferences;
+        _profile = _saved = CreateDefaultScene();
         _layerNames = _profile.Layers.Select(layer => layer.Name).ToArray();
     }
 
@@ -215,11 +218,18 @@ public sealed partial class EditorSession : ObservableObject
     {
         if (ConfirmDiscard())
         {
-            SetProfile(StudioProfiles.Default());
+            SetProfile(CreateDefaultScene());
             Caption = "";
             Status = "Создана новая сцена.";
         }
     }
+
+    private ShortsProfile CreateDefaultScene() =>
+        _preferences?.DefaultScene is { Length: > 0 } name
+            ? _library.Read(out _).FirstOrDefault(scene => scene.Name == name) ?? StudioProfiles.Default()
+            : StudioProfiles.Default();
+
+    internal IEnumerable<string> ReadSavedSceneNames() => _library.Read(out _).Select(scene => scene.Name);
 
     [RelayCommand]
     private void SaveScene()
@@ -373,6 +383,7 @@ public sealed partial class EditorSession : ObservableObject
             {
                 FileName = "short.mp4",
                 DefaultExtension = ".mp4",
+                InitialDirectory = Directory.Exists(_preferences?.ExportDirectory) ? _preferences.ExportDirectory : null,
             });
             if (path is null)
             {

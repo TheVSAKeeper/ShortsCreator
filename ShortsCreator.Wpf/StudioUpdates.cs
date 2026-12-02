@@ -10,6 +10,11 @@ namespace ShortsCreator.Wpf;
 
 internal static class StudioUpdates
 {
+    private static readonly TimeSpan MaximumTimerPeriod = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
+    internal static TimeSpan TimerPeriod(TimeSpan interval) =>
+        interval > MaximumTimerPeriod ? MaximumTimerPeriod : interval;
+
     internal static UpdateOptions Options() => new()
     {
         RepositorySlug = UpdateEnvironment.ResolveRepositorySlug("TheVSAKeeper/ShortsCreator", typeof(App).Assembly),
@@ -79,8 +84,23 @@ public sealed class StudioUpdateSettings(
     IUpdateEnvironment environment, IUiDispatcher dispatcher)
     : UpdateSettingsSectionViewModelBase(settings, coordinator, options, environment, dispatcher)
 {
+    private readonly UpdateOptions _defaults = options;
+
     public Version CurrentVersion => Environment.CurrentVersion;
     public bool CanCheck => IsUpdatable && !IsChecking && !IsDownloading;
+
+    internal void ResetField(string field)
+    {
+        switch (field)
+        {
+            case "update-auto": AutomaticCheckEnabled = _defaults.AutomaticCheckEnabled; break;
+            case "update-interval": CheckIntervalHours = _defaults.CheckInterval.TotalHours; break;
+            case "update-mode": ApplyMode = _defaults.ApplyMode; break;
+            case "update-runtime": AllowFrameworkDependentUpdate = _defaults.AllowFrameworkDependentUpdate; break;
+            case "update-repository": RepositoryOverride = ""; break;
+            case "update-skipped": ResetSkippedCommand.Execute(null); break;
+        }
+    }
 
     public string StatusText => !IsUpdatable ? IsFrameworkDependentBuild
         ? "Разрешите обновления для сборок с установленной средой .NET."

@@ -14,6 +14,7 @@ namespace ShortsCreator.Wpf;
 public sealed record NeuralProvider(string Name, HighlightCliInstallation? Cli = null, bool IsOpenAi = false)
 {
     public bool UsesApi => Cli is null;
+    public string Key => Cli is { } cli ? $"cli:{cli.Kind}" : IsOpenAi ? "openai" : "deepseek";
 }
 
 public sealed record NeuralClip(string Source, RenderedHighlight Result)
@@ -31,9 +32,12 @@ public sealed partial class NeuralSession : ObservableObject
     private readonly IShellLauncher _launcher;
     private readonly EditorSession _editor;
     private readonly StudioDiagnostics _diagnostics;
+    private readonly StudioPreferences _preferences;
+    private bool _restoringProvider;
 
     internal NeuralSession(ToolsSession tools, IToolProcess process,
-        IFilePicker files, IShellLauncher launcher, EditorSession editor, StudioDiagnostics diagnostics)
+        IFilePicker files, IShellLauncher launcher, EditorSession editor, StudioDiagnostics diagnostics,
+        StudioPreferences preferences)
     {
         _tools = tools;
         _process = process;
@@ -41,6 +45,9 @@ public sealed partial class NeuralSession : ObservableObject
         _launcher = launcher;
         _editor = editor;
         _diagnostics = diagnostics;
+        _preferences = preferences;
+        _model = preferences.NeuralModel;
+        _outputDirectory = preferences.NeuralOutputDirectory;
         RefreshProviders();
     }
 
@@ -60,6 +67,28 @@ public sealed partial class NeuralSession : ObservableObject
     public bool HasClips => Clips.Count > 0;
     public bool HasSelection => Selected is not null;
     internal event EventHandler? EditorRequested;
+
+    public string? ProviderStatus => _preferences.NeuralProvider is { Length: > 0 } key && Provider?.Key != key
+        ? $"Сохранённый провайдер недоступен. Сейчас выбран {Provider?.Name}." : null;
+
+    partial void OnProviderChanged(NeuralProvider? value)
+    {
+        if (!_restoringProvider && value is not null)
+        {
+            _preferences.NeuralProvider = value.Key;
+            OnPropertyChanged(nameof(ProviderStatus));
+        }
+    }
+
+    partial void OnModelChanged(string value) => _preferences.NeuralModel = value;
+
+    partial void OnOutputDirectoryChanged(string value) => _preferences.NeuralOutputDirectory = value;
+
+    internal void ResetProviderPreference()
+    {
+        _preferences.NeuralProvider = "";
+        RefreshProviders();
+    }
 
     internal void LoadSample()
     {
@@ -90,13 +119,18 @@ public sealed partial class NeuralSession : ObservableObject
     [RelayCommand]
     private void RefreshProviders()
     {
-        string? selected = Provider?.Name;
-        Providers = [
-            .. CliLlmHighlightProvider.DetectAvailable().Select(cli => new NeuralProvider(cli.Kind.ToString(), cli)),
-            new("DeepSeek API"),
-            new("OpenAI API", IsOpenAi: true),
-        ];
-        Provider = Providers.FirstOrDefault(item => item.Name == selected) ?? Providers[0];
+        _restoringProvider = true;
+        try
+        {
+            Providers = [
+                .. CliLlmHighlightProvider.DetectAvailable().Select(cli => new NeuralProvider(cli.Kind.ToString(), cli)),
+                new("DeepSeek API"),
+                new("OpenAI API", IsOpenAi: true),
+            ];
+            Provider = Providers.FirstOrDefault(item => item.Key == _preferences.NeuralProvider) ?? Providers[0];
+        }
+        finally { _restoringProvider = false; }
+        OnPropertyChanged(nameof(ProviderStatus));
     }
 
     [RelayCommand(IncludeCancelCommand = true)]

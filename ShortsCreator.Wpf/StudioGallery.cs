@@ -1,20 +1,30 @@
 ﻿using KeepShell.Automation;
 using KeepShell.Bootstrap;
 using KeepShell.Services.Platform;
+using KeepShell.Views.Controls;
 using ShortsCreator.Tools;
 using ShortsCreator.Wpf.Views;
 using System.IO;
+using System.ComponentModel;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace ShortsCreator.Wpf;
 
-internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArguments arguments) : IGalleryHost
+internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArguments arguments, TimeSpan mcpDispatchTimeout) : IGalleryHost
 {
     private static readonly string[] Pages =
-        ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "settings-updates",
-            "settings-access", "settings-dialog", "neural", "neural-results", "tools", "tools-progress", "diagnostics", "logs"];
+        ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "settings-startup", "settings-editor",
+            "settings-neural", "settings-tools", "settings-storage", "settings-storage-paths", "settings-search", "settings-updates",
+            "settings-access", "settings-access-connection", "settings-access-error", "settings-dialog", "neural", "neural-results",
+            "tools", "tools-progress", "diagnostics", "logs"];
     private static readonly string[] Themes = ["dark", "light", "tarkov"];
 
     public string AppName => App.Product;
@@ -64,7 +74,14 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
             shell.Settings.Sections.Restore(item.Name switch
             {
                 "settings-updates" or "settings-dialog" => "updates",
-                "settings-access" => "access",
+                "settings-startup" => "startup",
+                "settings-editor" or "settings-search" => "editor",
+                "settings-neural" => "neural",
+                "settings-tools" => "tools",
+                "settings-storage" => "storage",
+                "settings-storage-paths" => "storage/paths",
+                "settings-access" or "settings-access-error" => "access",
+                "settings-access-connection" => "access/connection",
                 _ => "appearance",
             });
         if (item.Name == "neural-results")
@@ -80,6 +97,24 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
         await context.SettleAsync();
         if (item.Name == "tools-progress")
             return await CaptureToolsProgressAsync(context, item.Name);
+        if (item.Name is "settings-access-connection" or "settings-access-error")
+            return await CaptureMcpAsync(context, item.Name, item.Name == "settings-access-error");
+        if (item.Name == "settings-search")
+        {
+            var sections = shell.Settings.Sections;
+            if (ViewCapture.Find(window, "SettingsNavigation") is not SettingsRail rail)
+                throw new InvalidOperationException("Поиск настроек не найден.");
+            rail.SearchText = "Папка экспорта";
+            try
+            {
+                if (sections.SelectedPath != "editor/export")
+                    throw new InvalidOperationException("Поиск не нашёл папку экспорта.");
+                await context.SettleAsync();
+                await ScrollSettingsAsync();
+                return context.Save(item.Name);
+            }
+            finally { rail.SearchText = ""; }
+        }
 
         if (item.Name == "settings-dialog")
         {
@@ -102,7 +137,90 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
             editor.SelectInspectorTab(item.Name switch { "editor-caption" => 1, "editor-profile" => 2, _ => 0 });
             await context.SettleAsync();
         }
+        if (item.Name == "settings-storage-paths")
+            await ScrollSettingsAsync();
         return context.Save(item.Name);
+    }
+
+    private async Task ScrollSettingsAsync()
+    {
+        DependencyObject? current = ViewCapture.Find(window, "SettingsNavigation");
+        while (current is not null and not StudioSettingsView)
+            current = VisualTreeHelper.GetParent(current);
+        if (current is not StudioSettingsView settings)
+            throw new InvalidOperationException("Страница настроек не найдена.");
+        settings.ScrollToSelection();
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ContextIdle);
+    }
+
+    private async Task<GalleryShot> CaptureMcpAsync(GalleryContext context, string name, bool occupyPort)
+    {
+        var mcp = shell.Settings.Mcp;
+        var preferences = mcp.Preferences;
+        var host = mcp.Host;
+        int previousPort = preferences.Port;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        preferences.Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        if (!occupyPort)
+            listener.Stop();
+        var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Observe(object? sender, PropertyChangedEventArgs args)
+        {
+            if (!host.IsStarting && (host.Endpoint is not null || host.LastError is not null))
+                applied.TrySetResult();
+        }
+        host.PropertyChanged += Observe;
+        try
+        {
+            preferences.Enabled = true;
+            await applied.Task.WaitAsync(mcpDispatchTimeout);
+            if (occupyPort != (host.LastError is not null))
+                throw new InvalidOperationException("Сервер MCP пришёл в неожиданное состояние.");
+            if (host.Endpoint is { } address)
+                await VerifyMcpAsync(mcp, address);
+            await context.SettleAsync();
+            using var timeout = new CancellationTokenSource(mcpDispatchTimeout);
+            while (host.IsStarting || (occupyPort ? host.LastError is null : host.Endpoint is null))
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                await context.SettleAsync();
+            }
+            if (!occupyPort)
+                await ScrollSettingsAsync();
+            return context.Save(name);
+        }
+        finally
+        {
+            host.PropertyChanged -= Observe;
+            preferences.Enabled = false;
+            await host.StopAsync();
+            preferences.Port = previousPort;
+        }
+    }
+
+    private static async Task VerifyMcpAsync(StudioMcpSettings mcp, string address)
+    {
+        string previous = mcp.Preferences.EffectiveToken;
+        mcp.Preferences.RegenerateToken();
+        string token = mcp.Preferences.EffectiveToken;
+        using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        using var rejected = await InitializeAsync(previous);
+        using var accepted = await InitializeAsync(token);
+        if (rejected.StatusCode != HttpStatusCode.Unauthorized || !accepted.IsSuccessStatusCode ||
+            token.Length == 0 || mcp.Preview.Contains(token, StringComparison.Ordinal))
+            throw new InvalidOperationException("Не прошла проверка авторизации или скрытия токена MCP.");
+
+        async Task<HttpResponseMessage> InitializeAsync(string bearer)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, address);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            request.Headers.Accept.ParseAdd("application/json, text/event-stream");
+            request.Content = new StringContent("""
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"gallery","version":"1.0"}}}
+                """, Encoding.UTF8, "application/json");
+            return await client.SendAsync(request);
+        }
     }
 
     private async Task<GalleryShot> CaptureToolsProgressAsync(GalleryContext context, string name)

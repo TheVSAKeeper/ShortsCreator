@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string] $Output = 'artifacts/gallery',
-    [string] $Pages = 'editor-empty,editor,editor-caption,editor-profile,settings,settings-updates,settings-access,settings-dialog,neural,neural-results,tools,tools-progress,diagnostics,logs',
+    [string] $Pages = '',
     [string] $Themes = 'dark,light,tarkov',
     [string] $Size = '1360x870',
     [double] $FontScale = 1,
@@ -20,8 +20,9 @@ try {
         & dotnet build $project
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
-    & dotnet 'ShortsCreator.Wpf/bin/Debug/net10.0-windows/ShortsCreator.Wpf.dll' --gallery $destination `
-        --pages $Pages --themes $Themes --size $Size --font-scale $FontScale.ToString($number)
+    $galleryArgs = @('--gallery', $destination, '--themes', $Themes, '--size', $Size, '--font-scale', $FontScale.ToString($number))
+    if ($Pages) { $galleryArgs += @('--pages', $Pages) }
+    & dotnet 'ShortsCreator.Wpf/bin/Debug/net10.0-windows/ShortsCreator.Wpf.dll' @galleryArgs
     exit $LASTEXITCODE
 }
 finally {
