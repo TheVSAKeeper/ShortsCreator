@@ -10,7 +10,8 @@ public partial class StudioToolsView : UserControl, IView<ToolsSession>
 
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
-        if (DataContext is ToolsSession { Selected.ToolStatus.Health: ShortsCreator.Tools.ToolHealth.None } tools)
+        if (DataContext is ToolsSession { Busy: false } tools
+            && tools.Items.All(row => row.ToolStatus.Health == ShortsCreator.Tools.ToolHealth.None))
             tools.RefreshCommand.Execute(null);
     }
 }

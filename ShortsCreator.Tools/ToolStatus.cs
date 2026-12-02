@@ -16,7 +16,12 @@ public enum ToolPhase
     Preparing = 3,
     Verifying = 4,
     Activating = 5,
+    VerifyingArchive = 6,
+    PreparingPython = 7,
+    InstallingPackages = 8,
 }
+
+public readonly record struct ToolProgress(ToolDescriptor Tool, ToolPhase Phase, int? DownloadPercent = null);
 
 public sealed record ToolStatus(
     ToolDescriptor Tool,

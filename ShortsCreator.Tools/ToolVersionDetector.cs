@@ -27,6 +27,19 @@ internal sealed partial class ToolVersionDetector(RunToolProcess run)
             ? FileVersionInfo.GetVersionInfo(executable).FileVersion ?? ""
             : await run(executable, directory, [tool == WellKnownShortsTools.FFmpeg ? "-version" : "--version"], null, token);
 
+        if (tool == WellKnownShortsTools.FFmpeg)
+        {
+            string firstLine = output.Split('\n', 2)[0];
+            var ffmpeg = FFmpegVersion().Match(firstLine);
+            if (ffmpeg.Success)
+            {
+                string version = ffmpeg.Groups[1].Value;
+                var numbered = NumberedVersion().Match(version.TrimStart('n'));
+                return numbered.Success && numbered.Index == 0 ? numbered.Value : version;
+            }
+            output = firstLine;
+        }
+
         var match = NumberedVersion().Match(output);
         return match.Success ? match.Value : throw new InvalidDataException("Не удалось определить версию инструмента.");
     }
@@ -46,4 +59,7 @@ internal sealed partial class ToolVersionDetector(RunToolProcess run)
 
     [GeneratedRegex(@"\b\d+\.\d+(?:\.\d+){0,2}\b", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedVersion();
+
+    [GeneratedRegex(@"^(?:ffmpeg|ffprobe) version (\S+)", RegexOptions.CultureInvariant)]
+    private static partial Regex FFmpegVersion();
 }

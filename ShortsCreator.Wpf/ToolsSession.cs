@@ -1,127 +1,286 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KeepShell.Bootstrap;
 using KeepShell.Diagnostics;
-using ShortsCreator.Core;
+using KeepShell.Services.Platform;
 using ShortsCreator.Tools;
 using System.ComponentModel;
 using System.IO;
 
 namespace ShortsCreator.Wpf;
 
-public sealed record StudioToolRow(ToolStatus ToolStatus, string State)
+public sealed partial class StudioToolRow(ToolStatus initial) : ObservableObject
 {
-    public string Name => ToolStatus.Tool.DisplayName;
-    public string? InstalledVersion => ToolStatus.InstalledVersion;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(State), nameof(Path), nameof(InstalledVersion), nameof(LatestVersion),
+        nameof(Diagnostic), nameof(CanReveal), nameof(ActionText), nameof(VersionLabel))]
+    private ToolStatus _toolStatus = initial;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(State), nameof(Path), nameof(InstalledVersion), nameof(Diagnostic),
+        nameof(CanReveal), nameof(ActionText), nameof(VersionLabel))]
+    private ToolStatus? _systemTool;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWorking), nameof(ProgressText), nameof(ProgressPercent), nameof(IsIndeterminate))]
+    private ToolProgress? _progress;
+
+    public ToolDescriptor Tool { get; } = initial.Tool;
+    public string Name => Tool.DisplayName;
+    public string Description => Tool.Id switch
+    {
+        "ffmpeg" => "Читает видео и звук, готовит предпросмотр и экспортирует клипы.",
+        "vlc" => "Дополнительный проигрыватель для проверки видео.",
+        "uv" => "Скачивает Python и пакеты для GigaAM.",
+        _ => "Распознаёт речь и определяет время слов на компьютере.",
+    };
+
+    public string State => ToolStatus.Health switch
+    {
+        ToolHealth.Ready when ToolStatus.UpdateAvailable => "Есть обновление",
+        ToolHealth.Ready when ToolStatus.LatestVersion is not null => "Актуально",
+        ToolHealth.Ready => "Установлен",
+        _ when SystemTool?.Health == ToolHealth.Ready => "Найден в системе",
+        ToolHealth.Incomplete => "Нужна переустановка",
+        ToolHealth.Missing => "Не установлен",
+        _ => "Ожидает проверки",
+    };
+
+    public string ActionText => ToolStatus.Health switch
+    {
+        ToolHealth.Ready => "Обновить",
+        ToolHealth.Incomplete => "Переустановить",
+        _ when SystemTool?.Health == ToolHealth.Ready => "Установить копию",
+        _ => "Установить",
+    };
+
+    public string? InstalledVersion => ToolStatus.InstalledVersion ?? SystemTool?.InstalledVersion;
     public string? LatestVersion => ToolStatus.LatestVersion;
-    public string? Diagnostic => ToolStatus.Diagnostic;
+    public string VersionLabel => SystemTool?.Health == ToolHealth.Ready ? "Системная версия" : "Установлено";
+    public string? Path => ToolStatus.ExecutablePath ?? SystemTool?.ExecutablePath;
+    public bool CanReveal => Path is not null;
+    public string? Diagnostic => ToolStatus.Diagnostic ?? SystemTool?.Diagnostic;
+
+    public bool IsWorking => Progress is not null;
+    public bool IsIndeterminate => Progress?.DownloadPercent is null;
+    public int ProgressPercent => Progress?.DownloadPercent ?? 0;
+    public string ProgressText => Progress?.Phase switch
+    {
+        ToolPhase.Downloading when !IsIndeterminate => $"Скачивание · {ProgressPercent} %",
+        ToolPhase.Downloading => "Скачивание…",
+        ToolPhase.VerifyingArchive => "Проверка контрольной суммы…",
+        ToolPhase.Preparing => "Распаковка архива…",
+        ToolPhase.PreparingPython => "Скачивание и установка Python…",
+        ToolPhase.InstallingPackages => "Скачивание и установка пакетов Python…",
+        ToolPhase.Verifying => "Проверка установленной версии…",
+        ToolPhase.Activating => "Подключение новой версии…",
+        _ => "Поиск выпуска…",
+    };
 }
 
 public sealed partial class ToolsSession : ObservableObject
 {
-    private readonly ToolManager _manager;
-    private readonly StudioDiagnostics _diagnostics;
-    private readonly IToolProcess _process;
+    internal const string LocationKey = "tools.location";
+    internal const string PortableLocation = "portable";
 
-    internal ToolsSession(ToolManager manager, StudioDiagnostics diagnostics, IToolProcess process)
+    private readonly ToolManager _automaticManager;
+    private readonly ToolManager _portableManager;
+    private readonly ISettingsStore _settings;
+    private readonly StudioDiagnostics _diagnostics;
+    private readonly IShellLauncher _launcher;
+    private readonly IClipboardService _clipboard;
+    private CancellationTokenSource? _operation;
+
+    internal ToolsSession(ToolManager automaticManager, ToolManager portableManager, ISettingsStore settings,
+        StudioDiagnostics diagnostics, IShellLauncher launcher, IClipboardService clipboard)
     {
-        _manager = manager;
+        _automaticManager = automaticManager;
+        _portableManager = portableManager;
+        _settings = settings;
         _diagnostics = diagnostics;
-        _process = process;
-        _items = Rows(WellKnownShortsTools.All.Select(tool => new ToolStatus(tool, ToolHealth.None, "")).ToArray());
-        _selected = _items.FirstOrDefault();
+        _launcher = launcher;
+        _clipboard = clipboard;
+        _portable = settings.GetStringValue(LocationKey) == PortableLocation;
+        Items = WellKnownShortsTools.All.Select(tool =>
+            new StudioToolRow(new(tool, ToolHealth.None, Path.Combine(ToolsDirectory, tool.Id)))).ToArray();
         _diagnostics.Command = RefreshCommand;
     }
 
-    [ObservableProperty] private IReadOnlyList<StudioToolRow> _items;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInstall)), NotifyPropertyChangedFor(nameof(CanUpdate))]
-    private StudioToolRow? _selected;
-    [ObservableProperty] private string _status = "Проверьте доступность инструментов перед монтажом или нейро-нарезкой.";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInstall)), NotifyPropertyChangedFor(nameof(CanUpdate)),
-        NotifyPropertyChangedFor(nameof(CanCheck))]
-    private bool _busy;
-
-    public bool CanInstall => !Busy && Selected is { ToolStatus.Health: not ToolHealth.Ready };
-    public bool CanUpdate => !Busy && Selected is { ToolStatus.Health: ToolHealth.Ready };
+    public IReadOnlyList<StudioToolRow> Items { get; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Automatic), nameof(ToolsDirectory))]
+    private bool _portable;
+    [ObservableProperty] private string _status = "Проверка инструментов начнётся при открытии страницы.";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanCheck))] private bool _busy;
     public bool CanCheck => !Busy;
+    public bool Automatic => !Portable;
+    public string ToolsDirectory => Manager.ToolsDirectory;
+    internal ToolManager Manager => Portable ? _portableManager : _automaticManager;
 
-    internal FfmpegTools ResolveFfmpeg() =>
-        _manager.FindInstalled(WellKnownShortsTools.FFmpeg.Id) is { Companion: { } ffprobe } portable
-            ? new(portable.Executable, ffprobe) : new();
+    internal FfmpegTools ResolveFfmpeg()
+    {
+        var tool = WellKnownShortsTools.FFmpeg;
+        var found = Manager.FindInstalled(tool.Id) ?? (Automatic ? Manager.FindSystemTool(tool.Id) : null);
+        if (found is { Companion: { } ffprobe } ffmpeg)
+            return new(ffmpeg.Executable, ffprobe);
+        string bin = Path.Combine(ToolsDirectory, tool.Id, "bin");
+        return new(Path.Combine(bin, "ffmpeg.exe"), Path.Combine(bin, "ffprobe.exe"));
+    }
 
     [RelayCommand]
-    private void Cancel()
+    private void Cancel() => _operation?.Cancel();
+
+    [RelayCommand]
+    private Task UseAutomaticAsync() => ChangeLocationAsync(portable: false);
+
+    [RelayCommand]
+    private Task UsePortableAsync() => ChangeLocationAsync(portable: true);
+
+    private Task ChangeLocationAsync(bool portable)
     {
-        RefreshCommand.Cancel();
-        CheckReleasesCommand.Cancel();
-        InstallCommand.Cancel();
-        UpdateCommand.Cancel();
-    }
-
-    [RelayCommand(IncludeCancelCommand = true)]
-    private Task RefreshAsync(CancellationToken token) => CheckAsync(checkReleases: false, token);
-
-    [RelayCommand(IncludeCancelCommand = true)]
-    private Task CheckReleasesAsync(CancellationToken token) => CheckAsync(checkReleases: true, token);
-
-    private Task CheckAsync(bool checkReleases, CancellationToken token) => RunAsync(
-        checkReleases ? "Проверка обновлений инструментов" : "Проверка инструментов",
-        async (progress, cancellation) =>
-        {
-            var result = checkReleases ? await _manager.CheckAsync(cancellation) : await _manager.GetDiagnosticsAsync(cancellation);
-            await ApplyCatalogAsync(result.Tools, cancellation);
-            return result.Tools.All(tool => tool.Succeeded);
-        }, token);
-
-    [RelayCommand(IncludeCancelCommand = true)]
-    private Task InstallAsync(CancellationToken token) => ChangeAsync(update: false, token);
-
-    [RelayCommand(IncludeCancelCommand = true)]
-    private Task UpdateAsync(CancellationToken token) => ChangeAsync(update: true, token);
-
-    private Task ChangeAsync(bool update, CancellationToken token)
-    {
-        if (Selected is not { } target || !(update ? CanUpdate : CanInstall))
+        if (Busy || portable == Portable)
             return Task.CompletedTask;
-        return RunAsync(update ? $"Обновление {target.Name}" : $"Установка {target.Name}", async (progress, cancellation) =>
+        Portable = portable;
+        _settings.SetValue(LocationKey, portable ? PortableLocation : "automatic");
+        foreach (var row in Items)
         {
-            string id = target.ToolStatus.Tool.Id;
-            var result = update ? await _manager.UpdateAsync(id, progress, cancellation)
-                : await _manager.InstallAsync(id, progress, cancellation);
-            var catalog = await _manager.GetDiagnosticsAsync(cancellation);
-            await ApplyCatalogAsync(catalog.Tools.Select(tool => tool.Tool.Id == id ? result : tool).ToArray(), cancellation);
-            return result.Succeeded;
-        }, token);
+            row.ToolStatus = new(row.Tool, ToolHealth.None, Path.Combine(ToolsDirectory, row.Tool.Id));
+            row.SystemTool = null;
+        }
+        return RefreshAsync();
     }
 
-    private async Task RunAsync(string name, Func<IProgress<ToolPhase>, CancellationToken, Task<bool>> run,
-        CancellationToken token)
+    [RelayCommand]
+    private void OpenToolsDirectory()
+    {
+        try
+        {
+            Directory.CreateDirectory(ToolsDirectory);
+            if (_launcher.Reveal(ToolsDirectory))
+                return;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Status = "Не удалось создать папку инструментов. Проверьте права на запись.";
+            return;
+        }
+        Status = "Не удалось открыть папку инструментов.";
+    }
+
+    [RelayCommand]
+    private void OpenPath(StudioToolRow? row)
+    {
+        if (row?.Path is { } path && !_launcher.Reveal(path))
+            Status = "Не удалось открыть папку инструмента.";
+    }
+
+    [RelayCommand]
+    private void CopyPath(StudioToolRow? row)
+    {
+        if (row?.Path is { } path)
+            Status = _clipboard.TrySetText(path) ? "Путь скопирован." : "Не удалось скопировать путь.";
+    }
+
+    [RelayCommand]
+    private Task RefreshAsync() => CheckAsync(checkReleases: false);
+
+    [RelayCommand]
+    private Task CheckReleasesAsync() => CheckAsync(checkReleases: true);
+
+    private Task CheckAsync(bool checkReleases) => RunAsync(
+        checkReleases ? "Проверка обновлений" : "Проверка установок",
+        async token =>
+        {
+            var result = checkReleases ? await Manager.CheckAsync(token) : await Manager.GetDiagnosticsAsync(token);
+            await ApplyCatalogAsync(result.Tools, token);
+            return Items.All(row => row.Diagnostic is null);
+        });
+
+    [RelayCommand]
+    private Task MaintainToolAsync(StudioToolRow? row) =>
+        row is null ? Task.CompletedTask : MaintainAsync([row]);
+
+    [RelayCommand]
+    private Task MaintainAllAsync() => MaintainAsync(Items);
+
+    private Task MaintainAsync(IReadOnlyList<StudioToolRow> rows) => RunAsync(
+        rows.Count == 1 ? $"Подготовка {rows[0].Name}" : "Установка и обновление инструментов",
+        async token =>
+        {
+            var results = new Dictionary<ToolDescriptor, ToolStatus>();
+            try
+            {
+                foreach (var row in rows)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var progress = new Progress<ToolProgress>(value =>
+                    {
+                        if (_operation?.Token != token || token.IsCancellationRequested || results.ContainsKey(row.Tool))
+                            return;
+                        ShowProgress(value);
+                    });
+                    ShowProgress(new(row.Tool, ToolPhase.CheckingRelease));
+                    var result = row.ToolStatus.Health == ToolHealth.Ready
+                        ? await Manager.UpdateAsync(row.Tool.Id, progress, token)
+                        : await Manager.InstallAsync(row.Tool.Id, progress, token);
+                    results.Add(row.Tool, result);
+                    row.ToolStatus = result;
+                    if (result.Health == ToolHealth.Ready)
+                        row.SystemTool = null;
+                    foreach (var item in Items)
+                        item.Progress = null;
+                    Status = "Проверка результата…";
+                    PublishDiagnostics();
+                }
+                await ReconcileAsync(results, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                foreach (var row in Items)
+                    row.Progress = null;
+                await ReconcileAsync(results, CancellationToken.None);
+                throw;
+            }
+            return rows.All(row => row.Diagnostic is null && row.ToolStatus.Health == ToolHealth.Ready);
+        });
+
+    private async Task ReconcileAsync(IReadOnlyDictionary<ToolDescriptor, ToolStatus> results, CancellationToken token)
+    {
+        var catalog = await Manager.GetDiagnosticsAsync(token);
+        await ApplyCatalogAsync(catalog.Tools.Select(tool =>
+            results.TryGetValue(tool.Tool, out var result) && result.Health == tool.Health
+                && result.InstalledVersion == tool.InstalledVersion ? result : tool), token);
+    }
+
+    private void ShowProgress(ToolProgress progress)
+    {
+        foreach (var row in Items)
+        {
+            if (row.Tool == progress.Tool)
+            {
+                row.Progress = progress;
+                Status = $"{row.Name} · {row.ProgressText}";
+            }
+            else
+                row.Progress = null;
+        }
+    }
+
+    private async Task RunAsync(string name, Func<CancellationToken, Task<bool>> run)
     {
         if (Busy)
             return;
+        using var cancellation = new CancellationTokenSource();
+        _operation = cancellation;
         Busy = true;
         var operation = _diagnostics.Start(name);
         Status = $"{name}…";
-        var progress = new Progress<ToolPhase>(phase =>
-        {
-            if (Busy)
-                Status = phase switch
-                {
-                    ToolPhase.CheckingRelease => "Ищу подходящую версию…",
-                    ToolPhase.Downloading => "Загружаю файлы…",
-                    ToolPhase.Preparing => "Распаковываю и настраиваю…",
-                    ToolPhase.Verifying => "Проверяю установку…",
-                    ToolPhase.Activating => "Подключаю новую версию…",
-                    _ => Status,
-                };
-        });
         try
         {
-            bool succeeded = await run(progress, token);
-            Status = succeeded ? "Список инструментов обновлён." : "Часть инструментов требует внимания. Проверьте строки списка.";
-            _diagnostics.Complete(operation, succeeded ? StudioOutcome.Succeeded : StudioOutcome.Failed,
-                succeeded ? $"Инструментов: {Items.Count}" : "Проверьте результаты на странице «Инструменты»");
+            bool succeeded = await run(cancellation.Token);
+            Status = succeeded ? "Состояние инструментов обновлено." : "Подробности операции указаны на карточках.";
+            _diagnostics.Complete(operation, succeeded ? StudioOutcome.Succeeded : StudioOutcome.Failed, Status);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             Status = "Операция отменена.";
             _diagnostics.Complete(operation, StudioOutcome.Cancelled);
@@ -129,49 +288,32 @@ public sealed partial class ToolsSession : ObservableObject
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException
             or Win32Exception or InvalidOperationException)
         {
-            Status = "Операция не завершилась. Откройте диагностику для подробностей.";
+            Status = "Операция не завершилась. Проверьте доступ к папке инструментов и откройте диагностику.";
             _diagnostics.Complete(operation, StudioOutcome.Failed, exception.GetType().Name);
         }
-        finally { Busy = false; }
-    }
-
-    private async Task ApplyCatalogAsync(IReadOnlyList<ToolStatus> catalog, CancellationToken token)
-    {
-        string? systemFfmpeg = null;
-        if (catalog.First(tool => tool.Tool == WellKnownShortsTools.FFmpeg).Health != ToolHealth.Ready)
-            systemFfmpeg = await SystemFfmpegVersionAsync(token);
-        string? selection = Selected?.ToolStatus.Tool.Id;
-        Items = Rows(catalog, systemFfmpeg);
-        Selected = Items.FirstOrDefault(item => item.ToolStatus.Tool.Id == selection) ?? Items.FirstOrDefault();
-        _diagnostics.SetTools(Items.Select(item => new DiagnosticsCardRow(item.Name,
-                item.InstalledVersion is { } version ? $"{item.State} · {version}" : item.State)).ToArray(),
-            catalog.Any(tool => tool.Health != ToolHealth.Ready && !(tool.Tool == WellKnownShortsTools.FFmpeg && systemFfmpeg is not null)));
-    }
-
-    private async Task<string?> SystemFfmpegVersionAsync(CancellationToken token)
-    {
-        try
+        finally
         {
-            var ffmpeg = await _process.RunAsync(new("ffmpeg", ["-version"]), token);
-            var ffprobe = await _process.RunAsync(new("ffprobe", ["-version"]), token);
-            return ffmpeg.ExitCode == 0 && ffprobe.ExitCode == 0
-                ? ffmpeg.StandardOutput.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(2).FirstOrDefault() : null;
+            _operation = null;
+            foreach (var row in Items)
+                row.Progress = null;
+            Busy = false;
         }
-        catch (Win32Exception) { return null; }
     }
 
-    private static IReadOnlyList<StudioToolRow> Rows(IReadOnlyList<ToolStatus> items, string? systemFfmpeg = null) =>
-        items.Select(tool =>
+    private async Task ApplyCatalogAsync(IEnumerable<ToolStatus> catalog, CancellationToken token)
+    {
+        var statuses = await Task.WhenAll(catalog.Select(async managed =>
+            (Managed: managed, System: Automatic ? await Manager.InspectSystemToolAsync(managed, token) : null)));
+        foreach (var (managed, system) in statuses)
         {
-            if (tool.Tool == WellKnownShortsTools.FFmpeg && tool.Health != ToolHealth.Ready && systemFfmpeg is not null)
-                return new StudioToolRow(tool with { InstalledVersion = systemFfmpeg }, "Из PATH");
-            string state = tool.Health switch
-            {
-                ToolHealth.Ready => tool.UpdateAvailable ? "Доступно обновление" : "Установлен",
-                ToolHealth.Missing => "Не установлен",
-                ToolHealth.Incomplete => "Установка неполная",
-                _ => "Ещё не проверялся",
-            };
-            return new StudioToolRow(tool, state);
-        }).ToArray();
+            var row = Items.Single(item => item.Tool == managed.Tool);
+            row.ToolStatus = managed;
+            row.SystemTool = system;
+        }
+        PublishDiagnostics();
+    }
+
+    private void PublishDiagnostics() => _diagnostics.SetTools(Items.Select(row => new DiagnosticsCardRow(row.Name,
+        row.InstalledVersion is { } version ? $"{row.State} · {version}" : row.State)).ToArray(),
+        Items.Any(row => row.ToolStatus.Health != ToolHealth.Ready && row.SystemTool?.Health != ToolHealth.Ready));
 }

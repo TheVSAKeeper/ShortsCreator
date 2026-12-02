@@ -99,7 +99,7 @@ public sealed class ToolManagerTests
         await Assert.That(async () => await fixture.Manager.UpdateAsync("ffmpeg",
             new OnPhase(phase =>
             {
-                if (phase == ToolPhase.Activating)
+                if (phase.Phase == ToolPhase.Activating)
                 {
                     cancellation.Cancel();
                 }
@@ -107,6 +107,36 @@ public sealed class ToolManagerTests
 
         await Assert.That(File.ReadAllText(initial.ExecutablePath!)).IsEqualTo("1.0.0");
         await Assert.That(Directory.GetDirectories(fixture.Manager.ToolsDirectory).Length).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ArchiveProgressUsesContentLengthWhenAvailable(bool knownLength)
+    {
+        using var fixture = new Fixture { NoContentLength = !knownLength };
+        var updates = new List<ToolProgress>();
+        var result = await fixture.Manager.InstallAsync("uv", new OnPhase(updates.Add));
+
+        await Assert.That(result.Succeeded).IsTrue();
+        await Assert.That(updates.All(update => update.Tool == WellKnownShortsTools.Uv)).IsTrue();
+        await Assert.That(updates.Select(update => update.Phase).Distinct().ToArray()).IsEquivalentTo(
+            [ToolPhase.CheckingRelease, ToolPhase.Downloading, ToolPhase.VerifyingArchive, ToolPhase.Preparing,
+                ToolPhase.Verifying, ToolPhase.Activating]);
+        var downloads = updates.Where(update => update.Phase == ToolPhase.Downloading)
+            .Select(update => update.DownloadPercent).ToArray();
+        await Assert.That(downloads.SequenceEqual(knownLength ? [null, 0, 100] : [null])).IsTrue();
+    }
+
+    [Test]
+    [Arguments("2024-07-10-git-1a86a7a48d-full_build", "2024-07-10-git-1a86a7a48d-full_build")]
+    [Arguments("n8.0.1-full_build", "8.0.1")]
+    public async Task FfmpegVersionComesFromItsHeader(string build, string expected)
+    {
+        var detector = new ToolVersionDetector((_, _, _, _, _) =>
+            Task.FromResult($"ffmpeg version {build}\nbuilt with gcc 13.2.0"));
+        var version = await detector.DetectAsync(WellKnownShortsTools.FFmpeg, ".", "ffmpeg.exe", CancellationToken.None);
+        await Assert.That(version).IsEqualTo(expected);
     }
 
     [Test]
@@ -274,9 +304,9 @@ public sealed class ToolManagerTests
         return stream.ToArray();
     }
 
-    private sealed class OnPhase(Action<ToolPhase> action) : IProgress<ToolPhase>
+    private sealed class OnPhase(Action<ToolProgress> action) : IProgress<ToolProgress>
     {
-        public void Report(ToolPhase value) => action(value);
+        public void Report(ToolProgress value) => action(value);
     }
 
     private sealed class Fixture : HttpMessageHandler
@@ -298,6 +328,7 @@ public sealed class ToolManagerTests
         public bool BadChecksum { get; set; }
         public bool Offline { get; set; }
         public bool OfflineDownload { get; set; }
+        public bool NoContentLength { get; set; }
         public bool FailPythonImport { get; set; }
         public Action? BeforeRequest { get; set; }
         public Action? BeforeProcess { get; set; }
@@ -340,6 +371,8 @@ public sealed class ToolManagerTests
                     },
                 })),
             };
+            if (NoContentLength)
+                content.Headers.ContentLength = null;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }
 

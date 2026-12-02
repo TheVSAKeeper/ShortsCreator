@@ -10,7 +10,7 @@ public sealed class GalleryStatesTests
     [Test]
     public async Task MainShellRendersBothEditorStatesAndNavigationInThreeThemes()
     {
-        await CaptureAsync(["--themes", "dark,light,tarkov", "--size", "1280x800"], 39);
+        await CaptureAsync(["--themes", "dark,light,tarkov", "--size", "1280x800"], 42);
     }
 
     [Test]

@@ -6,7 +6,7 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
 {
     public async Task InstallAsync(
         ToolDescriptor tool, ToolRelease release, string destination, string? uvPath,
-        IProgress<ToolPhase>? progress, CancellationToken token)
+        IProgress<ToolProgress>? progress, CancellationToken token)
     {
         var parent = Path.GetDirectoryName(destination)!;
         Directory.CreateDirectory(parent);
@@ -25,19 +25,17 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
             var payload = Path.Combine(stagePath, "payload");
             if (tool == WellKnownShortsTools.GigaAm)
             {
-                progress?.Report(ToolPhase.Preparing);
-                await PrepareGigaAmAsync(uvPath!, release, stagePath, payload, token);
+                await PrepareGigaAmAsync(uvPath!, release, stagePath, payload, progress, token);
             }
             else
             {
                 var archive = Path.Combine(stagePath, "package.zip");
-                progress?.Report(ToolPhase.Downloading);
-                await releases.DownloadZipAsync(release, archive, token);
-                progress?.Report(ToolPhase.Preparing);
+                await releases.DownloadZipAsync(tool, release, archive, progress, token);
+                progress?.Report(new(tool, ToolPhase.Preparing));
                 await ExtractZipAsync(archive, payload, token);
             }
 
-            progress?.Report(ToolPhase.Verifying);
+            progress?.Report(new(tool, ToolPhase.Verifying));
             var (executable, _) = FindExecutables(tool, payload);
             var installed = await versions.DetectAsync(tool, payload, executable, token);
             if (ToolVersionDetector.IsUpdateAvailable(installed, release.Version)
@@ -46,7 +44,7 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
                 throw new InvalidDataException("Версия подготовленного инструмента не совпала с версией выпуска.");
             }
 
-            progress?.Report(ToolPhase.Activating);
+            progress?.Report(new(tool, ToolPhase.Activating));
             token.ThrowIfCancellationRequested();
             Activate(payload, destination, previous);
         }
@@ -73,9 +71,10 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
         }
 
         var fileName = tool.Id + ".exe";
-        var nestedPath = tool == WellKnownShortsTools.FFmpeg ? Path.Combine("bin", fileName) : fileName;
+        var executablePaths = tool == WellKnownShortsTools.FFmpeg ? new[] { fileName, Path.Combine("bin", fileName) } : [fileName];
         executable = new[] { directory }.Concat(Directory.EnumerateDirectories(directory))
-            .Select(candidate => Path.Combine(candidate, nestedPath))
+            .SelectMany(candidate => executablePaths.Select(path => Path.Combine(candidate, path)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .SingleOrDefault(File.Exists);
         if (executable is null)
         {
@@ -101,7 +100,8 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
     }
 
     private async Task PrepareGigaAmAsync(
-        string uvPath, ToolRelease release, string stage, string payload, CancellationToken token)
+        string uvPath, ToolRelease release, string stage, string payload,
+        IProgress<ToolProgress>? progress, CancellationToken token)
     {
         Directory.CreateDirectory(payload);
         var pythonRoot = Path.Combine(payload, "python");
@@ -111,9 +111,11 @@ internal sealed class ToolInstaller(ToolReleaseSource releases, ToolVersionDetec
             ["UV_PYTHON_INSTALL_DIR"] = pythonRoot,
             ["UV_PYTHON_NO_REGISTRY"] = "1",
         };
+        progress?.Report(new(WellKnownShortsTools.GigaAm, ToolPhase.PreparingPython));
         await run(uvPath, payload, ["--no-config", "python", "install", "--no-bin", "3.12"], environment, token);
         var python = FindPython(pythonRoot);
         var sitePackages = Path.Combine(Path.GetDirectoryName(python)!, "Lib", "site-packages");
+        progress?.Report(new(WellKnownShortsTools.GigaAm, ToolPhase.InstallingPackages));
         await run(uvPath, payload,
             ["--no-config", "pip", "install", "--python", python, "--target", sitePackages,
                 $"gigaam[torch] @ {release.DownloadUri}", "requests"], environment, token);

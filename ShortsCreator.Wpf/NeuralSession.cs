@@ -25,7 +25,6 @@ public sealed record NeuralClip(string Source, RenderedHighlight Result)
 public sealed partial class NeuralSession : ObservableObject
 {
     private static readonly HttpClient Http = new();
-    private readonly ToolManager _manager;
     private readonly ToolsSession _tools;
     private readonly IToolProcess _process;
     private readonly IFilePicker _files;
@@ -33,10 +32,9 @@ public sealed partial class NeuralSession : ObservableObject
     private readonly EditorSession _editor;
     private readonly StudioDiagnostics _diagnostics;
 
-    internal NeuralSession(ToolManager manager, ToolsSession tools, IToolProcess process,
+    internal NeuralSession(ToolsSession tools, IToolProcess process,
         IFilePicker files, IShellLauncher launcher, EditorSession editor, StudioDiagnostics diagnostics)
     {
-        _manager = manager;
         _tools = tools;
         _process = process;
         _files = files;
@@ -118,12 +116,14 @@ public sealed partial class NeuralSession : ObservableObject
         try
         {
             var ffmpeg = _tools.ResolveFfmpeg();
-            var uv = _manager.FindInstalled(WellKnownShortsTools.Uv.Id);
-            var python = _manager.FindInstalled(WellKnownShortsTools.GigaAm.Id);
-            if (uv is null || python is null)
+            var manager = _tools.Manager;
+            var uv = manager.FindInstalled(WellKnownShortsTools.Uv.Id)
+                ?? (_tools.Automatic ? manager.FindSystemTool(WellKnownShortsTools.Uv.Id) : null);
+            var python = manager.FindInstalled(WellKnownShortsTools.GigaAm.Id);
+            if (uv is null || python is null || !File.Exists(ffmpeg.Ffmpeg) || !File.Exists(ffmpeg.Ffprobe))
             {
-                Status = "Установите GigaAM и uv на странице «Инструменты».";
-                _diagnostics.Complete(operation, StudioOutcome.Failed, "GigaAM или uv не установлены");
+                Status = "Подготовьте FFmpeg, GigaAM и uv на странице «Инструменты».";
+                _diagnostics.Complete(operation, StudioOutcome.Failed, "Инструменты нейро-нарезки недоступны");
                 return;
             }
             ILlmHighlightProvider runner = provider.Cli is { } cli
@@ -131,7 +131,8 @@ public sealed partial class NeuralSession : ObservableObject
                 : provider.IsOpenAi
                     ? new OpenAiCompatibleLlmProvider(Http, new Uri("https://api.openai.com/v1/chat/completions"), Model.Trim(), apiKey!)
                     : OpenAiCompatibleLlmProvider.DeepSeek(Http, apiKey!, Model.Trim());
-            var transcriber = new GigaAmTranscriber(new(uv.Value.Executable, python.Value.Executable), ffmpeg, _process);
+            var transcriber = new GigaAmTranscriber(new(uv.Value.Executable, python.Value.Executable,
+                ModelDirectory: _tools.Portable ? Path.Combine(manager.ToolsDirectory, "models") : null), ffmpeg, _process);
             var pipeline = new NeuralShortsPipeline(runner, ffmpeg, transcriber, _process);
             var progress = new Progress<NeuralPhase>(phase =>
             {

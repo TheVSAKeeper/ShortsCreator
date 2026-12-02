@@ -193,6 +193,34 @@ public sealed class ProviderTests
     }
 
     [Test]
+    public async Task PortableGigaAmRunsInstalledPythonAndUsesLocalModelCaches()
+    {
+        using var temp = new TempDirectory();
+        string python = temp.File(Path.Combine("app", "tools", "gigaam-env", "python.exe"));
+        string ffmpeg = temp.File(Path.Combine("app", "tools", "ffmpeg", "ffmpeg.exe"));
+        string models = temp.File(Path.Combine("app", "tools", "models"));
+        var process = new StubProcess(command =>
+        {
+            if (command.Executable == python)
+            {
+                var output = Path.Combine(command.WorkingDirectory!, "segments.json");
+                File.WriteAllText(output, "[]");
+            }
+            return new(0, "", "");
+        });
+        var runner = new GigaAmTranscriber(new(PythonExecutable: python, ModelDirectory: models), new(ffmpeg), process);
+
+        await runner.TranscribeAsync(temp.File("stream.mp4"));
+
+        var command = process.Commands[1];
+        await Assert.That(command.Executable).IsEqualTo(python);
+        await Assert.That(command.Arguments[0]).IsEqualTo("-I");
+        await Assert.That(command.Arguments.TakeLast(2).SequenceEqual(["--model-directory", models])).IsTrue();
+        await Assert.That(command.Environment!["USERPROFILE"]).IsEqualTo(models);
+        await Assert.That(command.Environment["PATH"].Split(Path.PathSeparator)[0]).IsEqualTo(Path.GetDirectoryName(ffmpeg));
+    }
+
+    [Test]
     public async Task BundledPythonScriptHasUvMetadata()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Python", "transcribe.py");

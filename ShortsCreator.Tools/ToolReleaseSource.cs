@@ -84,15 +84,43 @@ internal sealed partial class ToolReleaseSource(HttpClient http)
         return await JsonDocument.ParseAsync(stream, cancellationToken: token);
     }
 
-    public async Task DownloadZipAsync(ToolRelease release, string destination, CancellationToken token)
+    public async Task DownloadZipAsync(ToolDescriptor tool, ToolRelease release, string destination,
+        IProgress<ToolProgress>? progress, CancellationToken token)
     {
+        progress?.Report(new(tool, ToolPhase.Downloading));
         using var response = await http.GetAsync(release.DownloadUri, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
+        await using var input = await response.Content.ReadAsStreamAsync(token);
+        long? length = response.Content.Headers.ContentLength;
         await using (var output = File.Create(destination))
         {
-            await response.Content.CopyToAsync(output, token);
+            byte[] buffer = new byte[81920];
+            long downloaded = 0;
+            int? lastPercent = null;
+            if (length is > 0)
+            {
+                lastPercent = 0;
+                progress?.Report(new(tool, ToolPhase.Downloading, lastPercent));
+            }
+
+            int count;
+            while ((count = await input.ReadAsync(buffer, token)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, count), token);
+                downloaded += count;
+                if (length is > 0)
+                {
+                    int percent = (int)Math.Min(100, downloaded * 100.0 / length.Value);
+                    if (percent != lastPercent)
+                    {
+                        lastPercent = percent;
+                        progress?.Report(new(tool, ToolPhase.Downloading, percent));
+                    }
+                }
+            }
         }
 
+        progress?.Report(new(tool, ToolPhase.VerifyingArchive));
         await using var archive = File.OpenRead(destination);
         var actual = Convert.ToHexString(await SHA256.HashDataAsync(archive, token));
         if (!string.Equals(actual, release.Sha256, StringComparison.OrdinalIgnoreCase))

@@ -37,17 +37,67 @@ public sealed class ToolManager
         catch (Exception error) when (IsOperationFailure(error)) { return null; }
     }
 
+    public (string Executable, string? Companion)? FindSystemTool(string toolId)
+    {
+        var tool = FindTool(toolId);
+        if (tool == WellKnownShortsTools.GigaAm)
+            return null;
+
+        var directories = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Select(directory => directory.Trim().Trim('"')).Where(Path.IsPathFullyQualified).ToArray();
+        if (tool == WellKnownShortsTools.Vlc)
+        {
+            directories = [.. directories, .. new[]
+                { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
+                .Select(folder => Environment.GetFolderPath(folder)).Where(Path.IsPathFullyQualified)
+                .Select(directory => Path.Combine(directory, "VideoLAN", "VLC"))];
+        }
+
+        var extension = OperatingSystem.IsWindows() ? ".exe" : "";
+        var executable = FindOnPath(directories, tool.Id + extension);
+        if (executable is null)
+            return null;
+        if (tool != WellKnownShortsTools.FFmpeg)
+            return (executable, null);
+        var companion = FindOnPath([Path.GetDirectoryName(executable)!, .. directories], "ffprobe" + extension);
+        return companion is null ? null : (executable, companion);
+    }
+
+    public async Task<ToolStatus?> InspectSystemToolAsync(ToolStatus managed, CancellationToken token)
+    {
+        if (managed.Health == ToolHealth.Ready || FindSystemTool(managed.Tool.Id) is not { } found)
+            return null;
+
+        var directory = Path.GetDirectoryName(found.Executable)!;
+        var status = new ToolStatus(managed.Tool, ToolHealth.Ready, directory, found.Executable, found.Companion);
+        try
+        {
+            string version = await _versions.DetectAsync(managed.Tool, directory, found.Executable, token);
+            if (found.Companion is { } companion)
+                await _versions.DetectAsync(managed.Tool, Path.GetDirectoryName(companion)!, companion, token);
+            return status with { InstalledVersion = version };
+        }
+        catch (Exception error) when (IsOperationFailure(error))
+        {
+            token.ThrowIfCancellationRequested();
+            return WithError(status with { Health = ToolHealth.Incomplete }, "Не удалось проверить системную версию", error);
+        }
+    }
+
+    private static string? FindOnPath(IEnumerable<string> directories, string fileName) =>
+        directories.Select(directory => Path.Combine(directory, fileName)).FirstOrDefault(File.Exists);
+
     public Task<ToolsCatalogState> CheckAsync(CancellationToken cancellationToken = default) =>
         SerializeAsync(token => InspectCatalogAsync(checkReleases: true, token), cancellationToken);
 
     public Task<ToolsCatalogState> GetDiagnosticsAsync(CancellationToken cancellationToken = default) =>
         SerializeAsync(token => InspectCatalogAsync(checkReleases: false, token), cancellationToken);
 
-    public Task<ToolStatus> InstallAsync(string toolId, IProgress<ToolPhase>? progress = null,
+    public Task<ToolStatus> InstallAsync(string toolId, IProgress<ToolProgress>? progress = null,
         CancellationToken cancellationToken = default) =>
         SerializeAsync(token => ApplyAsync(FindTool(toolId), update: false, progress, token), cancellationToken);
 
-    public Task<ToolStatus> UpdateAsync(string toolId, IProgress<ToolPhase>? progress = null,
+    public Task<ToolStatus> UpdateAsync(string toolId, IProgress<ToolProgress>? progress = null,
         CancellationToken cancellationToken = default) =>
         SerializeAsync(token => ApplyAsync(FindTool(toolId), update: true, progress, token), cancellationToken);
 
@@ -123,7 +173,7 @@ public sealed class ToolManager
         }
     }
 
-    private async Task<ToolStatus> ApplyAsync(ToolDescriptor tool, bool update, IProgress<ToolPhase>? progress,
+    private async Task<ToolStatus> ApplyAsync(ToolDescriptor tool, bool update, IProgress<ToolProgress>? progress,
         CancellationToken token)
     {
         var status = await InspectLocalAsync(tool, token);
@@ -139,7 +189,7 @@ public sealed class ToolManager
                 return status;
             }
 
-            progress?.Report(ToolPhase.CheckingRelease);
+            progress?.Report(new(tool, ToolPhase.CheckingRelease));
             var release = await _releases.GetLatestAsync(tool, token);
             status = WithRelease(status, release);
             if (status.Health == ToolHealth.Ready && !status.UpdateAvailable)
@@ -164,7 +214,7 @@ public sealed class ToolManager
         }
     }
 
-    private async Task<string> EnsureDependencyAsync(ToolDescriptor dependency, IProgress<ToolPhase>? progress,
+    private async Task<string> EnsureDependencyAsync(ToolDescriptor dependency, IProgress<ToolProgress>? progress,
         CancellationToken token)
     {
         var result = await ApplyAsync(dependency, update: false, progress, token);

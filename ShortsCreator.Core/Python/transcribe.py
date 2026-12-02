@@ -1,4 +1,4 @@
-﻿
+
 # /// script
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["gigaam[torch] @ https://github.com/salute-developers/GigaAM/archive/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d.tar.gz"]
@@ -32,9 +32,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--model", default="v3_e2e_rnnt")
     parser.add_argument("--device")
+    parser.add_argument("--model-directory")
     args = parser.parse_args()
 
-    model = gigaam.load_model(args.model, device=args.device, fp16_encoder=False)
+    model = gigaam.load_model(args.model, device=args.device, fp16_encoder=False,
+                              download_root=args.model_directory)
     result = model.transcribe_longform(args.audio, word_timestamps=True)
     if isinstance(result, dict):
         result = result["e2e"]

@@ -52,7 +52,8 @@ public partial class App : Application
                 StudioEvents.ActionFailed(_logging.LoggerFactory.CreateLogger<App>(), "Пакет темы пропущен", error.GetType().Name));
             InitializeAppearance(gallery is null ? themes.Restore(_settings) : "dark",
                 gallery?.FontScale ?? _settings.GetDouble(StudioSettings.FontScaleKey, FontScaleManager.DefaultScale));
-            _services = ConfigureServices(_settings, _logging, directory, themes);
+            _services = ConfigureServices(_settings, _logging, directory, themes,
+                gallery is null ? AppContext.BaseDirectory : Path.Combine(directory, "app"));
             MainWindow = _services.GetRequiredService<MainWindow>();
             _settings.WriteFailed += OnSettingsWriteFailed;
             StudioEvents.StartedApp(_services.GetRequiredService<ILogger<App>>(),
@@ -123,7 +124,7 @@ public partial class App : Application
     }
 
     internal static ServiceProvider ConfigureServices(ISettingsStore settings, KeepShellLogging logging, string directory,
-        ThemePackLoader themes)
+        ThemePackLoader themes, string? applicationDirectory = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(settings);
@@ -136,9 +137,10 @@ public partial class App : Application
         services.AddSingleton<IDiagnosticsBundleSource>(provider => provider.GetRequiredService<StudioDiagnostics>());
         services.AddSingleton<IDiagnosticsSecretSource, StudioDiagnosticSecrets>();
         services.AddSingleton<IToolProcess, StudioToolProcess>();
-        services.AddSingleton(new ToolManager(directory));
-        services.AddSingleton(provider => new ToolsSession(provider.GetRequiredService<ToolManager>(),
-            provider.GetRequiredService<StudioDiagnostics>(), provider.GetRequiredService<IToolProcess>()));
+        services.AddSingleton(provider => new ToolsSession(new ToolManager(directory),
+            new ToolManager(applicationDirectory ?? AppContext.BaseDirectory), settings,
+            provider.GetRequiredService<StudioDiagnostics>(), provider.GetRequiredService<IShellLauncher>(),
+            provider.GetRequiredService<IClipboardService>()));
         services.AddSingleton(new ErrorReportOptions
         {
             IssueRepo = () => StudioUpdates.Options().RepositorySlug,
@@ -153,8 +155,8 @@ public partial class App : Application
             provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IDialogService>(),
             provider.GetRequiredService<ToolsSession>(), provider.GetRequiredService<StudioDiagnostics>(),
             provider.GetRequiredService<IToolProcess>()));
-        services.AddSingleton(provider => new NeuralSession(provider.GetRequiredService<ToolManager>(),
-            provider.GetRequiredService<ToolsSession>(), provider.GetRequiredService<IToolProcess>(),
+        services.AddSingleton(provider => new NeuralSession(provider.GetRequiredService<ToolsSession>(),
+            provider.GetRequiredService<IToolProcess>(),
             provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IShellLauncher>(),
             provider.GetRequiredService<EditorSession>(), provider.GetRequiredService<StudioDiagnostics>()));
         services.AddSingleton<ThemeSelectionViewModel>();

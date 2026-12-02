@@ -1,7 +1,9 @@
 ﻿using KeepShell.Testing;
 using KeepShell.Updates;
 using KeepShell.Updates.Wpf;
+using KeepShell.Services.Platform;
 using Microsoft.Extensions.Logging.Abstractions;
+using ShortsCreator.Tools;
 using ShortsCreator.Wpf.Scenes;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -12,6 +14,40 @@ namespace ShortsCreator.Wpf.Tests;
 
 public sealed class EditorStateTests
 {
+    [Test]
+    public async Task ToolsLocationSetsTheFfmpegPathAndSurvivesReopening()
+    {
+        var root = Directory.CreateTempSubdirectory("shorts-tools-location-");
+        try
+        {
+            var profile = new ToolManager(Path.Combine(root.FullName, "profile"));
+            var portable = new ToolManager(Path.Combine(root.FullName, "app"));
+            var settings = new MemorySettings();
+            var diagnostics = new StudioDiagnostics(NullLogger<StudioDiagnostics>.Instance);
+            ToolsSession Open() => new(profile, portable, settings, diagnostics, new ShellLauncher(), new ClipboardService());
+
+            var tools = Open();
+            var profileBin = Path.Combine(profile.ToolsDirectory, "ffmpeg", "bin");
+            Directory.CreateDirectory(profileBin);
+            foreach (string tool in new[] { "ffmpeg.exe", "ffprobe.exe" })
+                File.WriteAllText(Path.Combine(profileBin, tool), "");
+            await Assert.That(tools.ResolveFfmpeg().Ffmpeg).IsEqualTo(Path.Combine(profileBin, "ffmpeg.exe"));
+
+            await tools.UsePortableCommand.ExecuteAsync(null);
+            await Assert.That(tools.Items.All(row => row.ToolStatus.Health == ToolHealth.Missing && row.SystemTool is null)).IsTrue();
+            await Assert.That(tools.ToolsDirectory).IsEqualTo(portable.ToolsDirectory);
+            await Assert.That(Open().ResolveFfmpeg().Ffmpeg)
+                .IsEqualTo(Path.Combine(portable.ToolsDirectory, "ffmpeg", "bin", "ffmpeg.exe"));
+
+            var portableFfmpeg = Path.Combine(portable.ToolsDirectory, "ffmpeg");
+            Directory.CreateDirectory(portableFfmpeg);
+            foreach (string tool in new[] { "ffmpeg.exe", "ffprobe.exe" })
+                File.WriteAllText(Path.Combine(portableFfmpeg, tool), "");
+            await Assert.That(Open().ResolveFfmpeg().Ffprobe).IsEqualTo(Path.Combine(portableFfmpeg, "ffprobe.exe"));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Test]
     public async Task DiagnosticBundlePreservesOutcomesAndRedactsChildOutput()
     {

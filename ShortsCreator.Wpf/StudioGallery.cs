@@ -1,6 +1,7 @@
 ﻿using KeepShell.Automation;
 using KeepShell.Bootstrap;
 using KeepShell.Services.Platform;
+using ShortsCreator.Tools;
 using ShortsCreator.Wpf.Views;
 using System.IO;
 using System.Windows;
@@ -13,7 +14,7 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
 {
     private static readonly string[] Pages =
         ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "settings-updates",
-            "settings-access", "settings-dialog", "neural", "neural-results", "tools", "diagnostics", "logs"];
+            "settings-access", "settings-dialog", "neural", "neural-results", "tools", "tools-progress", "diagnostics", "logs"];
     private static readonly string[] Themes = ["dark", "light", "tarkov"];
 
     public string AppName => App.Product;
@@ -53,7 +54,8 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
     {
         string page = item.Name.StartsWith("editor", StringComparison.Ordinal) ? "editor"
             : item.Name.StartsWith("settings", StringComparison.Ordinal) ? "settings"
-            : item.Name.StartsWith("neural", StringComparison.Ordinal) ? "neural" : item.Name;
+            : item.Name.StartsWith("neural", StringComparison.Ordinal) ? "neural"
+            : item.Name.StartsWith("tools", StringComparison.Ordinal) ? "tools" : item.Name;
         if (page == "editor")
             shell.Editor.LoadSample(item.Name != "editor-empty");
         if (!shell.NavigateByKey(page))
@@ -76,6 +78,9 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
         }
 
         await context.SettleAsync();
+        if (item.Name == "tools-progress")
+            return await CaptureToolsProgressAsync(context, item.Name);
+
         if (item.Name == "settings-dialog")
         {
             var prompt = shell.Modal.ShowAsync(new StudioPrompt("Установка обновления",
@@ -98,6 +103,49 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
             await context.SettleAsync();
         }
         return context.Save(item.Name);
+    }
+
+    private async Task<GalleryShot> CaptureToolsProgressAsync(GalleryContext context, string name)
+    {
+        var tools = shell.Tools;
+        bool wasPortable = tools.Portable;
+        string previousStatus = tools.Status;
+        await tools.UsePortableCommand.ExecuteAsync(null);
+        var ffmpeg = tools.Items[0];
+        var vlc = tools.Items[1];
+        var ffmpegStatus = ffmpeg.ToolStatus;
+        var vlcStatus = vlc.ToolStatus;
+        try
+        {
+            ffmpeg.ToolStatus = ffmpegStatus with
+            {
+                Health = ToolHealth.Ready,
+                InstalledVersion = "7.1.1",
+                LatestVersion = "8.0.1",
+                UpdateAvailable = true,
+                ExecutablePath = Path.Combine(ffmpegStatus.InstallationDirectory, "bin", "ffmpeg.exe"),
+            };
+            ffmpeg.Progress = new(ffmpeg.Tool, ToolPhase.Downloading, 42);
+            vlc.ToolStatus = vlcStatus with
+            {
+                Health = ToolHealth.Incomplete,
+                Diagnostic = "Не найдены библиотеки VLC. Переустановите инструмент.",
+            };
+            tools.Busy = true;
+            tools.Status = $"{ffmpeg.Name} · {ffmpeg.ProgressText}";
+            await context.SettleAsync();
+            return context.Save(name);
+        }
+        finally
+        {
+            ffmpeg.Progress = null;
+            ffmpeg.ToolStatus = ffmpegStatus;
+            vlc.ToolStatus = vlcStatus;
+            tools.Busy = false;
+            if (!wasPortable)
+                await tools.UseAutomaticCommand.ExecuteAsync(null);
+            tools.Status = previousStatus;
+        }
     }
 
     internal static BitmapSource DemoFrame()
