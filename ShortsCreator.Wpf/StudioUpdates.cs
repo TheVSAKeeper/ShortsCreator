@@ -82,7 +82,9 @@ public sealed class StudioUpdateSettings(
     public Version CurrentVersion => Environment.CurrentVersion;
     public bool CanCheck => IsUpdatable && !IsChecking && !IsDownloading;
 
-    public string StatusText => !IsUpdatable ? "Проверка обновлений доступна в однофайловой сборке." : Stage switch
+    public string StatusText => !IsUpdatable ? IsFrameworkDependentBuild
+        ? "Разрешите обновления для сборок с установленной средой .NET."
+        : "Проверка обновлений доступна в однофайловой сборке." : Stage switch
     {
         UpdateStage.Checking => "Проверяем наличие новой версии…",
         UpdateStage.Available => $"Доступна версия {Candidate?.Version}.",
@@ -96,9 +98,10 @@ public sealed class StudioUpdateSettings(
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.PropertyName is nameof(Stage) or nameof(Candidate) or nameof(Pending) or nameof(Progress) or nameof(LastCheckText))
+        if (e.PropertyName is nameof(Stage) or nameof(Candidate) or nameof(Pending) or nameof(Progress) or
+            nameof(LastCheckText) or nameof(IsUpdatable))
             OnPropertyChanged(nameof(StatusText));
-        if (e.PropertyName is nameof(IsChecking) or nameof(IsDownloading))
+        if (e.PropertyName is nameof(IsChecking) or nameof(IsDownloading) or nameof(IsUpdatable))
             OnPropertyChanged(nameof(CanCheck));
     }
 }
