@@ -3,6 +3,7 @@ using KeepShell.Bootstrap;
 using KeepShell.Diagnostics;
 using KeepShell.Mcp;
 using KeepShell.Services;
+using KeepShell.Services.Platform;
 using KeepShell.Updates;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +45,8 @@ public partial class App : Application
             });
             _settings = new SettingsStore(Path.Combine(directory, TomlSettingsFile.PrimaryFileName));
 
-            InitializeAppearance(gallery is null ? _settings.GetStringValue(ThemeManager.SettingsKeyName) : "dark");
+            InitializeAppearance(gallery is null ? _settings.GetStringValue(ThemeManager.SettingsKeyName) : "dark",
+                gallery?.FontScale ?? _settings.GetDouble(StudioSettings.FontScaleKey, FontScaleManager.DefaultScale));
             _services = ConfigureServices(_settings, _logging, directory);
             MainWindow = _services.GetRequiredService<MainWindow>();
             _settings.WriteFailed += OnSettingsWriteFailed;
@@ -63,6 +65,7 @@ public partial class App : Application
                     _services.GetRequiredService<ILogger<App>>());
 
             MainWindow.Show();
+            _services.GetRequiredService<StudioSystemTheme>();
             _services.GetRequiredService<McpPreferences>().ApplyRuntimeOverrides(allowMutations: false);
             _services.GetRequiredService<McpServerHost>().Apply();
             var updateSettings = _services.GetRequiredService<IUpdateSettings>();
@@ -76,15 +79,21 @@ public partial class App : Application
             _logging?.LoggerFactory.CreateLogger<App>().LogError(exception, "Ошибка запуска студии.");
             Console.Error.WriteLine(exception);
             if (!_gallery)
-                MessageBox.Show("Не удалось запустить студию. Подробности в журнале приложения.", Product);
+            {
+                try { StyledMessageBox.Show("Не удалось запустить студию. Подробности в журнале приложения.", Product); }
+                catch (Exception dialogError)
+                {
+                    Console.Error.WriteLine(dialogError);
+                }
+            }
             Shutdown(1);
         }
     }
 
-    internal static void InitializeAppearance(string? theme)
+    internal static void InitializeAppearance(string? theme, double fontScale = FontScaleManager.DefaultScale)
     {
         ThemeManager.Apply(ThemeManager.Find(theme) is not null ? theme! : ThemeManager.DefaultDark.Key);
-        FontScaleManager.Initialize(FontScaleManager.DefaultScale);
+        FontScaleManager.Initialize(fontScale);
         ViewLocator.InstallIntoApplication();
     }
 
@@ -92,6 +101,7 @@ public partial class App : Application
     {
         ThemeManager.Register(ThemeManager.DefaultLight);
         ThemeManager.Register(ThemeManager.DefaultDark);
+        StudioSystemTheme.Register();
         ThemeManager.RegisterModules(typeof(App).Assembly);
     }
 
@@ -113,7 +123,10 @@ public partial class App : Application
         services.AddSingleton<LogsViewModel>();
         services.AddSingleton(new SceneLibrary(Path.Combine(directory, "scenes")));
         services.AddSingleton(provider => new EditorSession(
-            provider.GetRequiredService<SceneLibrary>(), provider.GetRequiredService<ILogger<EditorSession>>()));
+            provider.GetRequiredService<SceneLibrary>(), provider.GetRequiredService<ILogger<EditorSession>>(),
+            provider.GetRequiredService<IFilePicker>(), provider.GetRequiredService<IDialogService>()));
+        services.AddSingleton<ThemeSelectionViewModel>();
+        services.AddSingleton<StudioSystemTheme>();
         services.AddSingleton<StudioShell>();
         services.AddSingleton<StudioSettings>();
         services.AddSingleton<MainWindow>();

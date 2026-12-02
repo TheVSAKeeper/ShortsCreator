@@ -13,16 +13,25 @@
         <shell:WindowChrome CaptionHeight="36" ResizeBorderThickness="6"
                             GlassFrameThickness="0" UseAeroCaptionButtons="False" CornerRadius="0" />
     </shell:WindowChrome.WindowChrome>
-    <ks:ShellLayout>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="Shown" />
+    </Window.Resources>
+    <ks:ShellLayout ModalCoversShell="True">
         <ks:ShellLayout.TitleBar>
             <Border Background="{DynamicResource Bg.Surface}" BorderBrush="{DynamicResource Border.Subtle}"
                     BorderThickness="0,0,0,1" ClipToBounds="True" ks:TitleBarBehavior.IsWindowChrome="True">
                 <Grid>
                     <ks:ThemeChromeHost Part="TitleBarBackdrop" />
-                    <ks:ThemeChromeHost Part="TitleBarOrnament" HorizontalAlignment="Right" Margin="0,0,160,0" />
-                    <TextBlock Text="Шортсы · Студия" VerticalAlignment="Center" Margin="14,0" FontWeight="SemiBold" />
-                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal"
-                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ks:ThemeChromeHost Part="TitleBarOrnament" HorizontalAlignment="Right" Margin="0,0,310,0" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
+                        <TextBlock Text="Шортсы · Студия" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding CurrentVersion}" Margin="12,0,0,0"
+                                   Foreground="{DynamicResource Fg.Secondary}" />
+                    </StackPanel>
+                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                        <ks:ThemeSwitcher DataContext="{Binding Settings.Theme}" Margin="0,0,12,0"
+                                          VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True" />
+                        <StackPanel Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button Style="{StaticResource Chrome.Button}" ks:ChromeAction.Action="Minimize"
                                 AutomationProperties.Name="Свернуть" ToolTip="Свернуть">
                             <Path Style="{StaticResource Chrome.Glyph.Minimize}" />
@@ -34,6 +43,7 @@
                                 AutomationProperties.Name="Закрыть" ToolTip="Закрыть">
                             <Path Style="{StaticResource Chrome.Glyph.Close}" />
                         </Button>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -44,5 +54,36 @@
         <ks:ShellLayout.ContentOverlay>
             <ks:ToastHost DataContext="{Binding Toasts}" />
         </ks:ShellLayout.ContentOverlay>
+        <ks:ShellLayout.StatusBar>
+            <Border BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="0,1,0,0"
+                    Background="{DynamicResource Bg.Surface}">
+                <Grid>
+                    <ks:ThemeChromeHost Part="StatusBarBackdrop" />
+                    <DockPanel Margin="12,4" MinHeight="26">
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Selected.Title}" Margin="0,0,14,0"
+                                   VerticalAlignment="Center" FontWeight="SemiBold" />
+                        <Button DockPanel.Dock="Right" Content="Отменить экспорт" Command="{Binding Editor.ExportVideoCancelCommand}"
+                                Visibility="{Binding Editor.ExportVideoCommand.IsRunning, Converter={StaticResource Shown}}"
+                                Style="{StaticResource Button.Ghost}" Margin="10,0,0,0" />
+                        <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg.Secondary}" AutomationProperties.LiveSetting="Polite">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Selected.Key}" Value="editor">
+                                            <Setter Property="Text" Value="{Binding Editor.Status}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Editor.Busy}" Value="True">
+                                            <Setter Property="Text" Value="{Binding Editor.Status}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </ks:ShellLayout.StatusBar>
     </ks:ShellLayout>
 </Window>

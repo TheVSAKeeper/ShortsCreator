@@ -1,8 +1,10 @@
 ﻿using KeepShell.Services.Platform;
+using CommunityToolkit.Mvvm.Input;
+using KeepShell.Services;
 using KeepShell.Updates;
 using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
-using System.Windows;
+using ShortsCreator.Wpf.Views;
 
 namespace ShortsCreator.Wpf;
 
@@ -33,23 +35,70 @@ internal static class StudioUpdates
     }
 }
 
-public sealed class StudioUpdateBanner(IUpdateCoordinator coordinator, IUiDispatcher dispatcher, IShellLauncher launcher)
-    : UpdateBannerViewModelBase(coordinator, dispatcher, launcher)
+public sealed partial class StudioUpdateBanner : UpdateBannerViewModelBase
 {
-    protected override bool SupportsApplyNow => true;
+    private readonly IUiDispatcher _dispatcher;
+    private readonly IShellLauncher _launcher;
+    private readonly IDialogService _dialogs;
 
-    protected override Task<bool> ConfirmApplyAsync(PendingUpdate pending, CancellationToken cancellationToken)
+    public StudioUpdateBanner(IUpdateCoordinator coordinator, IUiDispatcher dispatcher, IShellLauncher launcher,
+        IDialogService dialogs) : base(coordinator, dispatcher, launcher)
     {
-        bool confirmed = MessageBox.Show(Application.Current.MainWindow,
-            "Перезапустить студию для установки обновления?", App.Product,
-            MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
-        if (confirmed)
-            Application.Current.Dispatcher.InvokeAsync(() => Application.Current.MainWindow.Close());
-        return Task.FromResult(confirmed);
+        _dispatcher = dispatcher;
+        _launcher = launcher;
+        _dialogs = dialogs;
     }
+
+    protected override bool SupportsApplyNow => true;
+    internal event EventHandler? RestartRequested;
+
+    protected override async Task<bool> ConfirmApplyAsync(PendingUpdate pending, CancellationToken cancellationToken)
+    {
+        bool confirmed = await _dialogs.ShowAsync(new StudioPrompt("Установка обновления",
+            $"Версия {pending.Version} готова. Студия закроется, установит обновление и откроется снова.",
+            "Перезапустить", "Позже"));
+        if (confirmed && !cancellationToken.IsCancellationRequested)
+            _dispatcher.Invoke(() => RestartRequested?.Invoke(this, EventArgs.Empty));
+        return confirmed;
+    }
+
+    protected override async Task ShowNotesAsync(UpdateCandidate candidate, CancellationToken cancellationToken)
+    {
+        string notes = string.IsNullOrWhiteSpace(candidate.Notes) ? "Описание выпуска доступно на GitHub." : candidate.Notes;
+        if (await _dialogs.ShowAsync(new StudioPrompt($"Что изменилось в версии {candidate.Version}",
+            notes, "Открыть выпуск", "Закрыть")) && !cancellationToken.IsCancellationRequested)
+            _launcher.Open(candidate.NotesUrl);
+    }
+
+    [RelayCommand]
+    private void CancelLoading() => CancelDownload();
 }
 
 public sealed class StudioUpdateSettings(
     IUpdateSettings settings, IUpdateCoordinator coordinator, UpdateOptions options,
     IUpdateEnvironment environment, IUiDispatcher dispatcher)
-    : UpdateSettingsSectionViewModelBase(settings, coordinator, options, environment, dispatcher);
+    : UpdateSettingsSectionViewModelBase(settings, coordinator, options, environment, dispatcher)
+{
+    public Version CurrentVersion => Environment.CurrentVersion;
+    public bool CanCheck => IsUpdatable && !IsChecking && !IsDownloading;
+
+    public string StatusText => !IsUpdatable ? "Проверка обновлений доступна в однофайловой сборке." : Stage switch
+    {
+        UpdateStage.Checking => "Проверяем наличие новой версии…",
+        UpdateStage.Available => $"Доступна версия {Candidate?.Version}.",
+        UpdateStage.Downloading => $"Загружается версия {Candidate?.Version} · {Progress}%",
+        UpdateStage.ReadyToApply => $"Версия {Pending?.Version} готова к установке при закрытии.",
+        UpdateStage.Failed => "Не удалось обновить студию.",
+        _ => Settings.LastCheckUtc is null ? "Проверьте наличие новой версии." :
+            "Нет обновлений, требующих действий.",
+    };
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(Stage) or nameof(Candidate) or nameof(Pending) or nameof(Progress) or nameof(LastCheckText))
+            OnPropertyChanged(nameof(StatusText));
+        if (e.PropertyName is nameof(IsChecking) or nameof(IsDownloading))
+            OnPropertyChanged(nameof(CanCheck));
+    }
+}

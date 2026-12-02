@@ -12,7 +12,8 @@ namespace ShortsCreator.Wpf;
 internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArguments arguments) : IGalleryHost
 {
     private static readonly string[] Pages =
-        ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "neural", "tools", "diagnostics", "logs"];
+        ["editor-empty", "editor", "editor-caption", "editor-profile", "settings", "settings-updates",
+            "settings-access", "settings-dialog", "neural", "tools", "diagnostics", "logs"];
     private static readonly string[] Themes = ["dark", "light", "tarkov"];
 
     public string AppName => App.Product;
@@ -50,13 +51,32 @@ internal sealed class StudioGallery(Window window, StudioShell shell, GalleryArg
 
     public async Task<GalleryShot> CaptureAsync(GalleryCase item, GalleryContext context)
     {
-        string page = item.Name.StartsWith("editor", StringComparison.Ordinal) ? "editor" : item.Name;
+        string page = item.Name.StartsWith("editor", StringComparison.Ordinal) ? "editor"
+            : item.Name.StartsWith("settings", StringComparison.Ordinal) ? "settings" : item.Name;
         if (page == "editor")
             shell.Editor.LoadSample(item.Name != "editor-empty");
         if (!shell.NavigateByKey(page))
             throw new InvalidOperationException($"Страница «{page}» недоступна.");
+        if (page == "settings")
+            shell.Settings.Sections.Restore(item.Name switch
+            {
+                "settings-updates" or "settings-dialog" => "updates",
+                "settings-access" => "access",
+                _ => "appearance",
+            });
 
         await context.SettleAsync();
+        if (item.Name == "settings-dialog")
+        {
+            var prompt = shell.Modal.ShowAsync(new StudioPrompt("Установка обновления",
+                "Версия 0.2.0 готова. Студия закроется, установит обновление и откроется снова.",
+                "Перезапустить", "Позже"));
+            await context.SettleAsync();
+            var shot = context.Save(item.Name);
+            shell.Modal.RequestCancel();
+            await prompt;
+            return shot;
+        }
         if (page == "editor" && ViewCapture.Find(window, "Preview") is FrameworkElement preview)
         {
             DependencyObject ancestor = preview;

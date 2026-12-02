@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string] $Output = 'artifacts/gallery',
-    [string] $Pages = 'editor-empty,editor,editor-caption,editor-profile,settings,neural,tools,diagnostics,logs',
+    [string] $Pages = 'editor-empty,editor,editor-caption,editor-profile,settings,settings-updates,settings-access,settings-dialog,neural,tools,diagnostics,logs',
     [string] $Themes = 'dark,light,tarkov',
     [string] $Size = '1360x870',
     [double] $FontScale = 1,

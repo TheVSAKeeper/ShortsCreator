@@ -5,7 +5,6 @@
              xmlns:local="clr-namespace:ShortsCreator.Wpf.Views"
              Loaded="OnLoaded" Unloaded="OnUnloaded" PreviewKeyDown="OnEditorKey">
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
         <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Margin" Value="0,0,6,6" />
         </Style>
@@ -27,7 +26,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -285,11 +283,7 @@
                 <TextBlock Text="{Binding ClipDuration}" AutomationProperties.Name="Длина фрагмента"
                            VerticalAlignment="Center" Margin="4,0,12,4" />
                 <Button Content="Экспорт MP4…" Command="{Binding ExportVideoCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Отменить экспорт" Command="{Binding ExportVideoCancelCommand}" Style="{StaticResource ToolButton}"
-                        Visibility="{Binding ExportVideoCommand.IsRunning, Converter={StaticResource ShowWhenTrue}}" />
             </WrapPanel>
         </StackPanel>
-        <TextBlock Grid.Row="3" Text="{Binding Status}" TextWrapping="Wrap" MinHeight="24"
-                   Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>

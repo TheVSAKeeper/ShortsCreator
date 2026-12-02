@@ -1,11 +1,12 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KeepShell.Services;
+using KeepShell.Services.Platform;
+using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
-using Microsoft.Win32;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
-using System.Windows;
 using System.Windows.Media;
 
 namespace ShortsCreator.Wpf.Scenes;
@@ -14,6 +15,8 @@ public sealed partial class EditorSession : ObservableObject
 {
     private readonly SceneLibrary _library;
     private readonly ILogger<EditorSession> _logger;
+    private readonly IFilePicker _files;
+    private readonly IDialogService _dialogs;
     private readonly Stack<ShortsProfile> _undo = new();
     private readonly Stack<ShortsProfile> _redo = new();
     private SourceVideo? _source;
@@ -26,10 +29,13 @@ public sealed partial class EditorSession : ObservableObject
     private IReadOnlyList<ShortsProfile> _legacyScenes = [];
     private double _zoom;
 
-    internal EditorSession(SceneLibrary library, ILogger<EditorSession> logger)
+    internal EditorSession(SceneLibrary library, ILogger<EditorSession> logger,
+        IFilePicker? files = null, IDialogService? dialogs = null)
     {
         _library = library;
         _logger = logger;
+        _files = files ?? new FilePicker();
+        _dialogs = dialogs ?? new DialogService(new ModalHostViewModel());
         _profile = _saved;
         _layerNames = _profile.Layers.Select(layer => layer.Name).ToArray();
     }
@@ -170,20 +176,18 @@ public sealed partial class EditorSession : ObservableObject
         SelectedLayer = 0;
     }
 
-    internal bool ConfirmDiscard() => !IsDirty || MessageBox.Show(Application.Current.MainWindow,
-        "Открыть другую сцену? Несохранённые правки текущей сцены будут потеряны.",
-        App.Product, MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+    internal bool ConfirmDiscard() => !IsDirty || _dialogs.ConfirmWarning("Сменить сцену",
+        "Несохранённые правки текущей сцены будут потеряны. Продолжить?");
 
     internal bool ConfirmClose()
     {
         if (Busy)
         {
-            MessageBox.Show(Application.Current.MainWindow, "Дождитесь окончания операции или отмените экспорт.", App.Product);
+            _dialogs.Info("Операция ещё идёт", "Дождитесь завершения операции или отмените её в нижней панели.");
             return false;
         }
-        return !IsDirty || MessageBox.Show(Application.Current.MainWindow,
-            "Закрыть студию? Несохранённые правки сцены будут потеряны.",
-            App.Product, MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+        return !IsDirty || _dialogs.ConfirmWarning("Закрыть студию",
+            "Несохранённые правки сцены будут потеряны. Продолжить?");
     }
 
     [RelayCommand]
@@ -217,8 +221,7 @@ public sealed partial class EditorSession : ObservableObject
             bool exists = _library.Contains(Profile.Name);
             bool editing = string.Equals(_libraryName, Profile.Name, StringComparison.OrdinalIgnoreCase);
             if (exists && !editing &&
-                MessageBox.Show(Application.Current.MainWindow, $"Заменить сцену «{Profile.Name}»?", App.Product,
-                    MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                !_dialogs.ConfirmWarning("Заменить сохранённую сцену", $"Профиль «{Profile.Name}» уже есть в библиотеке. Заменить его?"))
                 return;
             _library.Save(Profile, overwrite: exists);
             _saved = Profile;
@@ -231,12 +234,11 @@ public sealed partial class EditorSession : ObservableObject
     [RelayCommand]
     private void ImportProfile()
     {
-        var picker = new OpenFileDialog { Filter = "Профили Shorts (*.json)|*.json" };
-        if (picker.ShowDialog(Application.Current.MainWindow) == true)
+        if (_files.PickFile(new("Открыть профиль", "Профили Shorts (*.json)|*.json")) is { } path)
         {
             Try(() =>
             {
-                var profile = ProfileFiles.Read(picker.FileName);
+                var profile = ProfileFiles.Read(path);
                 if (!ConfirmDiscard())
                     return;
                 SetProfile(profile);
@@ -249,20 +251,22 @@ public sealed partial class EditorSession : ObservableObject
     [RelayCommand]
     private void ImportLegacy()
     {
-        var picker = new OpenFileDialog { Filter = "Сцены WinForms (*.json)|*.json", FileName = "scenes.json" };
-        if (File.Exists(ProfileFiles.LegacyPath))
-            picker.InitialDirectory = Path.GetDirectoryName(ProfileFiles.LegacyPath);
-        if (picker.ShowDialog(Application.Current.MainWindow) != true)
+        var path = _files.PickFile(new("Импорт из старой студии", "Файл со сценами (*.json)|*.json")
+        {
+            FileName = "scenes.json",
+            InitialDirectory = File.Exists(ProfileFiles.LegacyPath) ? Path.GetDirectoryName(ProfileFiles.LegacyPath) : null,
+        });
+        if (path is null)
             return;
 
         Try(() =>
         {
-            var legacy = ProfileFiles.ReadLegacy(picker.FileName);
+            var legacy = ProfileFiles.ReadLegacy(path);
             _legacyScenes = legacy;
             SavedScenes = [.. _localScenes, .. _legacyScenes];
             SelectedScene = legacy.FirstOrDefault();
             Status = legacy.Length == 0 ? "В файле нет сцен." :
-                $"Доступно сцен WinForms: {legacy.Length}. Выберите сцену и сохраните её в студии.";
+                $"Найдено сцен: {legacy.Length}. Откройте нужную и сохраните её в библиотеку.";
         });
     }
 
@@ -272,11 +276,14 @@ public sealed partial class EditorSession : ObservableObject
         Try(() =>
         {
             ProfileFiles.Validate(Profile);
-            var picker = new SaveFileDialog { Filter = "Профиль Shorts (*.shorts-profile.json)|*.shorts-profile.json",
-                FileName = "scene.shorts-profile.json", DefaultExt = ".shorts-profile.json" };
-            if (picker.ShowDialog(Application.Current.MainWindow) != true)
+            var path = _files.SaveFile(new("Сохранить профиль", "Профиль Shorts (*.shorts-profile.json)|*.shorts-profile.json")
+            {
+                FileName = "scene.shorts-profile.json",
+                DefaultExtension = ".shorts-profile.json",
+            });
+            if (path is null)
                 return;
-            ProfileFiles.Save(picker.FileName, Profile);
+            ProfileFiles.Save(path, Profile);
             Status = "Профиль v1 записан. Он содержит оформление, геометрию слоёв и стиль подписи.";
         });
     }
@@ -286,8 +293,8 @@ public sealed partial class EditorSession : ObservableObject
     {
         if (Busy)
             return;
-        var picker = new OpenFileDialog { Filter = "Видео|*.mp4;*.mkv;*.mov;*.webm;*.avi|Все файлы|*.*" };
-        if (picker.ShowDialog(Application.Current.MainWindow) != true)
+        var path = _files.PickFile(new("Открыть видео", "Видео|*.mp4;*.mkv;*.mov;*.webm;*.avi|Все файлы|*.*"));
+        if (path is null)
             return;
 
         Busy = true;
@@ -295,7 +302,7 @@ public sealed partial class EditorSession : ObservableObject
         Status = "Читаю сведения о видео и первый кадр…";
         try
         {
-            var source = await VideoSource.InspectAsync(picker.FileName, CancellationToken.None);
+            var source = await VideoSource.InspectAsync(path, CancellationToken.None);
             var frame = await VideoSource.FrameAsync(source, 0, CancellationToken.None);
             _source = source;
             _restoring = true;
@@ -330,14 +337,18 @@ public sealed partial class EditorSession : ObservableObject
         {
             if (!TryGetClip(out double start, out double end))
                 throw new InvalidDataException("Проверьте границы клипа. Конец должен быть позже начала и внутри видео.");
-            var picker = new SaveFileDialog { Filter = "Видео MP4 (*.mp4)|*.mp4", FileName = "short.mp4", DefaultExt = ".mp4" };
-            if (picker.ShowDialog(Application.Current.MainWindow) != true)
+            var path = _files.SaveFile(new("Экспорт клипа", "Видео MP4 (*.mp4)|*.mp4")
+            {
+                FileName = "short.mp4",
+                DefaultExtension = ".mp4",
+            });
+            if (path is null)
                 return;
-            if (string.Equals(picker.FileName, source.Path, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Выберите отдельный файл для клипа, чтобы сохранить исходное видео.");
             Status = "Экспортирую клип…";
-            await VideoSource.ExportAsync(source, Profile, Caption, start, Math.Min(end, source.Duration), picker.FileName, token);
-            Status = $"Готово · {Path.GetFileName(picker.FileName)}";
+            await VideoSource.ExportAsync(source, Profile, Caption, start, end, path, token);
+            Status = $"Готово · {Path.GetFileName(path)}";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
