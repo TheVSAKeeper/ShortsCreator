@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="ShortsCreator.Wpf.Views.EditorView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:local="clr-namespace:ShortsCreator.Wpf.Views"
              Loaded="OnLoaded" Unloaded="OnUnloaded" PreviewKeyDown="OnEditorKey">
     <UserControl.Resources>
@@ -16,6 +17,11 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,10,0,3" />
         </Style>
+        <Style TargetType="Menu">
+            <Setter Property="Background" Value="{DynamicResource Bg.Surface}" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+            <Setter Property="FontSize" Value="{DynamicResource Font.Size.M}" />
+        </Style>
     </UserControl.Resources>
     <Grid Margin="14,6,14,10">
         <Grid.RowDefinitions>
@@ -26,19 +32,23 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <WrapPanel>
-                <Button Content="Открыть видео…" Command="{Binding OpenVideoCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Новая сцена" Command="{Binding NewSceneCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Импорт профиля…" Command="{Binding ImportProfileCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Сцены WinForms…" Command="{Binding ImportLegacyCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Экспорт профиля…" Command="{Binding ExportProfileCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Отменить" Command="{Binding UndoCommand}" ToolTip="Отменить правку (Ctrl+Z)" Style="{StaticResource ToolButton}" />
-                <Button Content="Повторить" Command="{Binding RedoCommand}" ToolTip="Повторить правку (Ctrl+Y)" Style="{StaticResource ToolButton}" />
-            </WrapPanel>
-            <DockPanel LastChildFill="True" Margin="0,0,0,8">
-                <Label DockPanel.Dock="Left" Content="Сцена" Target="{Binding ElementName=SavedScenePicker}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                <Button DockPanel.Dock="Right" Content="Открыть сцену" Command="{Binding LoadSceneCommand}" Margin="6,0,0,0" />
-                <Button DockPanel.Dock="Right" Content="Сохранить сцену" Command="{Binding SaveSceneCommand}" Margin="6,0,0,0" />
+            <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Left" Content="Открыть видео…" Command="{Binding OpenVideoCommand}" Margin="0,0,8,0" />
+                <Menu DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <MenuItem Header="Сцена" AutomationProperties.Name="Действия со сценой">
+                        <MenuItem Header="Новая сцена" Command="{Binding NewSceneCommand}" />
+                        <MenuItem Header="Открыть выбранную сцену" Command="{Binding LoadSceneCommand}" />
+                        <MenuItem Header="Сохранить сцену" Command="{Binding SaveSceneCommand}" InputGestureText="Ctrl+S" />
+                        <Separator />
+                        <MenuItem Header="Импорт профиля…" Command="{Binding ImportProfileCommand}" />
+                        <MenuItem Header="Импорт из старой студии…" Command="{Binding ImportLegacyCommand}" />
+                        <MenuItem Header="Экспорт профиля…" Command="{Binding ExportProfileCommand}" />
+                    </MenuItem>
+                    <MenuItem Header="Правка">
+                        <MenuItem Header="Отменить" Command="{Binding UndoCommand}" InputGestureText="Ctrl+Z" />
+                        <MenuItem Header="Повторить" Command="{Binding RedoCommand}" InputGestureText="Ctrl+Y" />
+                    </MenuItem>
+                </Menu>
                 <ComboBox x:Name="SavedScenePicker" ItemsSource="{Binding SavedScenes}" SelectedItem="{Binding SelectedScene}"
                           DisplayMemberPath="Name" AutomationProperties.Name="Сохранённые сцены" />
             </DockPanel>
@@ -46,19 +56,36 @@
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="190" />
+                <ColumnDefinition Width="*" MinWidth="180" />
                 <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="370" MinWidth="300" />
+                <ColumnDefinition Width="280" MinWidth="180" />
             </Grid.ColumnDefinitions>
-            <Border Background="{DynamicResource Bg.Surface}" Padding="8" Margin="0,0,1,0">
-                <Viewbox Stretch="Uniform">
-                    <local:SceneSurface x:Name="Preview" Focusable="True" Cursor="Cross"
-                                        AutomationProperties.Name="Предпросмотр клипа. Стрелки перемещают выбранный слой."
-                                        Width="{Binding Profile.OutputWidth}" Height="{Binding Profile.OutputHeight}"
-                                        MouseLeftButtonDown="OnPreviewDown" MouseMove="OnPreviewMove"
-                                        MouseLeftButtonUp="OnPreviewUp" LostMouseCapture="OnPreviewCaptureLost" />
-                </Viewbox>
-            </Border>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="3*" />
+                    <ColumnDefinition Width="2*" />
+                </Grid.ColumnDefinitions>
+                <DockPanel Background="{DynamicResource Bg.Surface}" Margin="0,0,4,0">
+                    <TextBlock DockPanel.Dock="Top" Text="Исходник" Margin="8,6" />
+                    <Viewbox Stretch="Uniform" Margin="6,0,6,6">
+                        <local:SourceSurface x:Name="Original" Focusable="True" Cursor="Cross"
+                                             AutomationProperties.Name="Исходное видео. Стрелки двигают рамку обрезки."
+                                             Width="{Binding SourceWidth}" Height="{Binding SourceHeight}"
+                                             MouseLeftButtonDown="OnSourceDown" MouseMove="OnPreviewMove"
+                                             MouseLeftButtonUp="OnPreviewUp" LostMouseCapture="OnPreviewCaptureLost" />
+                    </Viewbox>
+                </DockPanel>
+                <DockPanel Grid.Column="1" Background="{DynamicResource Bg.Surface}">
+                    <TextBlock DockPanel.Dock="Top" Text="Клип 9:16" Margin="8,6" />
+                    <Viewbox Stretch="Uniform" Margin="6,0,6,6">
+                        <local:SceneSurface x:Name="Preview" Focusable="True" Cursor="Cross"
+                                            AutomationProperties.Name="Предпросмотр клипа. Стрелки двигают выбранный слой."
+                                            Width="{Binding Profile.OutputWidth}" Height="{Binding Profile.OutputHeight}"
+                                            MouseLeftButtonDown="OnPreviewDown" MouseMove="OnPreviewMove"
+                                            MouseLeftButtonUp="OnPreviewUp" LostMouseCapture="OnPreviewCaptureLost" />
+                    </Viewbox>
+                </DockPanel>
+            </Grid>
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
                           AutomationProperties.Name="Ширина панели правок" />
             <TabControl Grid.Column="2" x:Name="Inspector" AutomationProperties.Name="Параметры сцены">
@@ -66,18 +93,23 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="10">
                             <ListBox ItemsSource="{Binding LayerNames}" SelectedIndex="{Binding SelectedLayer}"
-                                     MaxHeight="168" AutomationProperties.Name="Слои в порядке от нижнего к верхнему" />
-                            <WrapPanel Margin="0,6,0,0">
-                                <Button Content="Добавить" Click="OnLayerAdd" Style="{StaticResource ToolButton}" />
-                                <Button Content="Удалить" Click="OnLayerRemove" Style="{StaticResource ToolButton}" />
-                                <Button Content="Ниже" Tag="-1" Click="OnLayerOrder"
-                                        AutomationProperties.Name="Переместить слой ниже" Style="{StaticResource ToolButton}" />
-                                <Button Content="Выше" Tag="1" Click="OnLayerOrder"
-                                        AutomationProperties.Name="Переместить слой выше" Style="{StaticResource ToolButton}" />
-                            </WrapPanel>
+                                     MaxHeight="130" AutomationProperties.Name="Слои в порядке от нижнего к верхнему" />
+                            <DockPanel Margin="0,6,0,0">
+                                <Menu DockPanel.Dock="Right" VerticalAlignment="Center">
+                                    <MenuItem Header="Слои">
+                                        <MenuItem Header="Добавить слой" Click="OnLayerAdd" />
+                                        <MenuItem Header="Удалить выбранный слой" Click="OnLayerRemove" />
+                                        <MenuItem Header="Переместить ниже" Tag="-1" Click="OnLayerOrder" />
+                                        <MenuItem Header="Переместить выше" Tag="1" Click="OnLayerOrder" />
+                                    </MenuItem>
+                                </Menu>
+                                <CheckBox x:Name="LayerVisible" Content="Виден" Click="OnLayerVisibility"
+                                          VerticalAlignment="Center" AutomationProperties.Name="Видимость выбранного слоя" />
+                            </DockPanel>
                             <TextBlock Text="Выбранный слой" Style="{StaticResource GroupTitle}" />
                             <TextBox x:Name="LayerName" AutomationProperties.Name="Название слоя" Style="{StaticResource Field}" />
-                            <CheckBox x:Name="LayerVisible" Content="Показывать слой" />
+                            <Expander Header="Геометрия и эффекты" Margin="0,6">
+                            <StackPanel>
                             <TextBlock Text="Обрезка исходника" Style="{StaticResource GroupTitle}" />
                             <TextBox x:Name="LayerCrop" AutomationProperties.Name="Обрезка исходника, X, Y, ширина, высота"
                                      Style="{StaticResource Field}" />
@@ -105,7 +137,9 @@
                                 </StackPanel>
                             </WrapPanel>
                             <CheckBox x:Name="LayerVignette" Content="Затемнить края" Margin="0,4" />
-                            <Button Content="Применить к слою" Click="OnLayerApply" HorizontalAlignment="Left" Margin="0,6" />
+                            </StackPanel>
+                            </Expander>
+                            <Button Content="Применить к слою" Click="OnLayerApply" HorizontalAlignment="Left" />
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
@@ -192,26 +226,64 @@
                 <TextBlock DockPanel.Dock="Left" Text="{Binding SourceName}" TextTrimming="CharacterEllipsis" MaxWidth="420" />
                 <TextBlock DockPanel.Dock="Right" Text="{Binding PositionLabel}" FontWeight="SemiBold" />
             </DockPanel>
-            <Slider Minimum="0" Maximum="{Binding Duration}" Value="{Binding Position}" IsMoveToPointEnabled="True"
-                    AutomationProperties.Name="Позиция во всей записи" />
-            <Slider Minimum="{Binding ZoomStart}" Maximum="{Binding ZoomEnd}" Value="{Binding Position}" IsMoveToPointEnabled="True"
-                    AutomationProperties.Name="Точная позиция в выбранном интервале" />
+            <StackPanel IsEnabled="{Binding CanEditTimeline}">
+                <DockPanel Margin="0,3">
+                    <TextBlock DockPanel.Dock="Left" Text="Обзор" VerticalAlignment="Center" Width="85" />
+                    <local:ClipTimeline x:Name="Overview" Height="50" Focusable="True" IsOverview="True"
+                                        AutomationProperties.Name="Вся запись, позиция воспроизведения" />
+                </DockPanel>
+                <DockPanel Margin="0,0,0,5">
+                    <TextBlock DockPanel.Dock="Left" Text="Фрагмент" VerticalAlignment="Center" Width="85" />
+                    <local:ClipTimeline x:Name="Detail" Height="50" Focusable="True"
+                                        AutomationProperties.Name="Шкала фрагмента, позиция воспроизведения"
+                                        ToolTip="Потяните границу или сам выделенный фрагмент. Щелчок по нижней части шкалы перемещает курсор." />
+                </DockPanel>
+            </StackPanel>
+            <WrapPanel IsEnabled="{Binding CanEditTimeline}">
+                <Button Command="{Binding TogglePlaybackCommand}" Margin="0,0,6,6">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Setter Property="Content">
+                                <Setter.Value><icons:PackIconLucide Kind="{x:Static icons:PackIconLucideKind.Play}" /></Setter.Value>
+                            </Setter>
+                            <Setter Property="AutomationProperties.Name" Value="Воспроизвести" />
+                            <Setter Property="ToolTip" Value="Воспроизвести (Пробел)" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                    <Setter Property="Content">
+                                        <Setter.Value><icons:PackIconLucide Kind="{x:Static icons:PackIconLucideKind.Pause}" /></Setter.Value>
+                                    </Setter>
+                                    <Setter Property="AutomationProperties.Name" Value="Пауза" />
+                                    <Setter Property="ToolTip" Value="Пауза (Пробел)" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Смотреть фрагмент" Command="{Binding PlayClipCommand}" Style="{StaticResource ToolButton}" />
+                <Menu VerticalAlignment="Top" Margin="0,0,6,6">
+                    <MenuItem Header="Масштаб">
+                        <MenuItem Header="Вся шкала" Tag="0" Click="OnZoom" />
+                        <MenuItem Header="5 минут" Tag="300" Click="OnZoom" />
+                        <MenuItem Header="30 секунд" Tag="30" Click="OnZoom" />
+                        <MenuItem Header="10 секунд" Tag="10" Click="OnZoom" />
+                    </MenuItem>
+                    <MenuItem Header="Выделить всю запись" Command="{Binding SelectWholeRecordingCommand}" />
+                </Menu>
+            </WrapPanel>
             <WrapPanel>
-                <Button Content="{Binding PlayLabel}" Command="{Binding TogglePlaybackCommand}" Style="{StaticResource ToolButton}" />
-                <Button Content="Вся запись" Tag="0" Click="OnZoom" Style="{StaticResource ToolButton}" />
-                <Button Content="5 мин" Tag="300" Click="OnZoom" Style="{StaticResource ToolButton}" />
-                <Button Content="30 с" Tag="30" Click="OnZoom" Style="{StaticResource ToolButton}" />
-                <Button Content="10 с" Tag="10" Click="OnZoom" Style="{StaticResource ToolButton}" />
-                <StackPanel Orientation="Horizontal">
-                    <Button Content="Начало" Command="{Binding MarkStartCommand}" Style="{StaticResource ToolButton}" />
+                <StackPanel Orientation="Horizontal" IsEnabled="{Binding CanEditTimeline}">
+                    <Button Content="Начало" Command="{Binding MarkStartCommand}" ToolTip="Установить начало по курсору (I)" Style="{StaticResource ToolButton}" />
                     <TextBox Text="{Binding ClipStart, UpdateSourceTrigger=PropertyChanged}" MinWidth="108"
                              AutomationProperties.Name="Время начала клипа" Style="{StaticResource Field}" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <Button Content="Конец" Command="{Binding MarkEndCommand}" Style="{StaticResource ToolButton}" />
+                <StackPanel Orientation="Horizontal" IsEnabled="{Binding CanEditTimeline}">
+                    <Button Content="Конец" Command="{Binding MarkEndCommand}" ToolTip="Установить конец по курсору (O)" Style="{StaticResource ToolButton}" />
                     <TextBox Text="{Binding ClipEnd, UpdateSourceTrigger=PropertyChanged}" MinWidth="108"
                              AutomationProperties.Name="Время конца клипа" Style="{StaticResource Field}" />
                 </StackPanel>
+                <TextBlock Text="{Binding ClipDuration}" AutomationProperties.Name="Длина фрагмента"
+                           VerticalAlignment="Center" Margin="4,0,12,4" />
                 <Button Content="Экспорт MP4…" Command="{Binding ExportVideoCommand}" Style="{StaticResource ToolButton}" />
                 <Button Content="Отменить экспорт" Command="{Binding ExportVideoCancelCommand}" Style="{StaticResource ToolButton}"
                         Visibility="{Binding ExportVideoCommand.IsRunning, Converter={StaticResource ShowWhenTrue}}" />

@@ -35,7 +35,7 @@ internal static class SceneDrawing
         return new(crop.X + (crop.Width - width) / 2, crop.Y + (crop.Height - height) / 2, width, height);
     }
 
-    public static void Draw(DrawingContext dc, ShortsProfile profile, BitmapSource? frame, int selected, string caption)
+    public static void Draw(DrawingContext dc, ShortsProfile profile, ImageSource? frame, int selected, string caption)
     {
         var canvas = new Rect(0, 0, profile.OutputWidth, profile.OutputHeight);
         dc.DrawRectangle(Brushes.Black, null, canvas);
@@ -60,15 +60,14 @@ internal static class SceneDrawing
         }
     }
 
-    private static void DrawLayer(DrawingContext dc, SceneLayer layer, ShortsProfile profile, BitmapSource? frame, int index)
+    private static void DrawLayer(DrawingContext dc, SceneLayer layer, ShortsProfile profile, ImageSource? frame, int index)
     {
-        var crop = frame is null ? layer.Crop
-            : layer.Crop.Scale(profile.SourceWidth, profile.SourceHeight, frame.PixelWidth, frame.PixelHeight);
+        int width = frame is BitmapSource bitmap ? bitmap.PixelWidth : (int)(frame?.Width ?? profile.SourceWidth);
+        int height = frame is BitmapSource image ? image.PixelHeight : (int)(frame?.Height ?? profile.SourceHeight);
+        var crop = layer.Crop.Scale(profile.SourceWidth, profile.SourceHeight, width, height);
         var rect = ImageRect(layer.Layout, crop, layer.Fit);
         if (layer.Fit == "cover")
             crop = CropToCover(crop, layer.Layout);
-        int width = frame?.PixelWidth ?? profile.SourceWidth;
-        int height = frame?.PixelHeight ?? profile.SourceHeight;
         Brush ink = frame is null ? Placeholders[index % Placeholders.Length] : new ImageBrush(frame)
         {
             ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
@@ -107,8 +106,24 @@ internal static class SceneDrawing
     public static void DrawCaption(DrawingContext dc, ShortsProfile profile, string text)
     {
         var style = profile.Caption;
-        if (!style.Visible || string.IsNullOrWhiteSpace(text))
+        if (MeasureCaption(profile, text) is not { } measured)
             return;
+        var (panel, caption, padding) = measured;
+        dc.PushClip(new RectangleGeometry(panel));
+        dc.DrawRectangle(BrushFor(style.BackgroundColor), null, panel);
+        var origin = new Point(panel.X + padding, panel.Y + padding);
+        if (style.OutlineColor is { } outline)
+            dc.DrawGeometry(null, new Pen(BrushFor(outline), Math.Clamp(style.PixelSize / 9d, 2, 12)),
+                caption.BuildGeometry(origin));
+        dc.DrawText(caption, origin);
+        dc.Pop();
+    }
+
+    internal static (Rect Panel, FormattedText Text, double Padding)? MeasureCaption(ShortsProfile profile, string text)
+    {
+        var style = profile.Caption;
+        if (!style.Visible || string.IsNullOrWhiteSpace(text))
+            return null;
 
         double width = profile.OutputWidth;
         double height = profile.OutputHeight;
@@ -141,14 +156,7 @@ internal static class SceneDrawing
         });
         var panel = new Rect(Math.Clamp(x, 0, width - panelWidth), Math.Min(y, height - panelHeight),
             panelWidth, panelHeight);
-        dc.PushClip(new RectangleGeometry(panel));
-        dc.DrawRectangle(BrushFor(style.BackgroundColor), null, panel);
-        var origin = new Point(panel.X + padding, panel.Y + padding);
-        if (style.OutlineColor is { } outline)
-            dc.DrawGeometry(null, new Pen(BrushFor(outline), Math.Clamp(style.PixelSize / 9d, 2, 12)),
-                caption.BuildGeometry(origin));
-        dc.DrawText(caption, origin);
-        dc.Pop();
+        return (panel, caption, padding);
     }
 
     public static Rect ToRect(SceneBox box) => new(box.X, box.Y, box.Width, box.Height);

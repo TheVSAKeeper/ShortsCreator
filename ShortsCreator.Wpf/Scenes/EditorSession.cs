@@ -6,7 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media.Imaging;
+using System.Windows.Media;
 
 namespace ShortsCreator.Wpf.Scenes;
 
@@ -19,7 +19,7 @@ public sealed partial class EditorSession : ObservableObject
     private SourceVideo? _source;
     private CancellationTokenSource? _seek;
     private CancellationTokenSource? _playback;
-    private bool _restoring, _playing, _settingPlaybackPosition;
+    private bool _restoring, _settingPlaybackPosition;
     private ShortsProfile _saved = ShortsProfile.Default();
     private string? _libraryName;
     private IReadOnlyList<ShortsProfile> _localScenes = [];
@@ -39,11 +39,14 @@ public sealed partial class EditorSession : ObservableObject
     [ObservableProperty] private IReadOnlyList<string> _layerNames;
     [ObservableProperty] private string _caption = "";
     [ObservableProperty] private string _status = "Откройте видео или выберите сохранённую сцену.";
-    [ObservableProperty] private BitmapSource? _frame;
+    [ObservableProperty] private ImageSource? _frame;
+    [ObservableProperty] private ImageSource? _playingFrame;
     [ObservableProperty] private string _sourceName = "Видео не открыто";
-    [ObservableProperty] private bool _hasVideo;
-    [ObservableProperty] private bool _busy;
-    [ObservableProperty] private string _playLabel = "Воспроизвести";
+    [ObservableProperty] private int _sourceWidth = 1920;
+    [ObservableProperty] private int _sourceHeight = 1080;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEditTimeline))] private bool _hasVideo;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEditTimeline))] private bool _busy;
+    [ObservableProperty] private bool _isPlaying;
     [ObservableProperty] private double _duration = 1;
     [ObservableProperty] private double _position;
     [ObservableProperty] private double _zoomStart;
@@ -51,12 +54,15 @@ public sealed partial class EditorSession : ObservableObject
     [ObservableProperty] private string _positionLabel = Stamp(0);
     [ObservableProperty] private string _clipStart = Stamp(0);
     [ObservableProperty] private string _clipEnd = Stamp(0);
+    [ObservableProperty] private string _clipDuration = "";
     [ObservableProperty] private IReadOnlyList<ShortsProfile> _savedScenes = [];
     [ObservableProperty] private ShortsProfile? _selectedScene;
 
     internal bool IsDirty => !ReferenceEquals(_saved, Profile) || !string.IsNullOrEmpty(Caption);
     internal bool IsMoving { get; set; }
     internal bool IsGallery { get; private set; }
+    internal ImageSource? PreviewFrame => PlayingFrame ?? Frame;
+    public bool CanEditTimeline => HasVideo && !Busy;
 
     partial void OnProfileChanged(ShortsProfile value)
     {
@@ -85,7 +91,8 @@ public sealed partial class EditorSession : ObservableObject
     {
         var current = Profile;
         Profile = original;
-        if (commit && SelectedLayer >= 0 && current.Layers[SelectedLayer] != original.Layers[SelectedLayer])
+        if (commit && (current.Caption != original.Caption ||
+            SelectedLayer >= 0 && current.Layers[SelectedLayer] != original.Layers[SelectedLayer]))
             Update(current);
     }
 
@@ -299,6 +306,8 @@ public sealed partial class EditorSession : ObservableObject
             SetZoom(0);
             _restoring = false;
             SourceName = $"{Path.GetFileName(source.Path)} · {source.Width} × {source.Height}";
+            SourceWidth = source.Width;
+            SourceHeight = source.Height;
             Frame = frame;
             HasVideo = true;
             Status = "Видео готово. Отметьте границы клипа на таймлайне.";
@@ -319,9 +328,7 @@ public sealed partial class EditorSession : ObservableObject
         StopMedia();
         try
         {
-            double start = ParseTime(ClipStart);
-            double end = ParseTime(ClipEnd);
-            if (start >= end || end > source.Duration + 0.0005)
+            if (!TryGetClip(out double start, out double end))
                 throw new InvalidDataException("Проверьте границы клипа. Конец должен быть позже начала и внутри видео.");
             var picker = new SaveFileDialog { Filter = "Видео MP4 (*.mp4)|*.mp4", FileName = "short.mp4", DefaultExt = ".mp4" };
             if (picker.ShowDialog(Application.Current.MainWindow) != true)
@@ -346,32 +353,47 @@ public sealed partial class EditorSession : ObservableObject
     [RelayCommand]
     private void TogglePlayback()
     {
-        if (_playing)
+        if (IsPlaying)
         {
             StopMedia();
+            RequestFrame();
             return;
         }
         if (Busy || _source is not { } source)
             return;
 
-        _seek?.Cancel();
-        _ = PlayAsync(source);
+        double start = Position >= source.Duration - 0.05 ? 0 : Position;
+        _ = PlayAsync(source, start, source.Duration);
     }
 
-    private async Task PlayAsync(SourceVideo source)
+    [RelayCommand]
+    private void PlayClip()
     {
+        if (Busy || _source is not { } source)
+            return;
+        if (!TryGetClip(out double start, out double end))
+        {
+            Status = "Укажите начало и конец фрагмента внутри записи.";
+            return;
+        }
+        StopMedia();
+        Position = start;
+        _ = PlayAsync(source, start, end);
+    }
+
+    private async Task PlayAsync(SourceVideo source, double start, double end)
+    {
+        _seek?.Cancel();
         using var request = new CancellationTokenSource();
         _playback = request;
-        _playing = true;
-        PlayLabel = "Пауза";
-        double start = Position >= source.Duration - 0.05 ? 0 : Position;
+        IsPlaying = true;
         try
         {
-            await VideoSource.PlayAsync(source, start, (frame, time) =>
+            await MediaPlayback.RunAsync(source, start, end, (frame, time) =>
             {
                 if (request.IsCancellationRequested)
                     return;
-                Frame = frame;
+                PlayingFrame = frame;
                 _settingPlaybackPosition = true;
                 Position = time;
                 _settingPlaybackPosition = false;
@@ -388,8 +410,9 @@ public sealed partial class EditorSession : ObservableObject
             if (ReferenceEquals(_playback, request))
             {
                 _playback = null;
-                _playing = false;
-                PlayLabel = "Воспроизвести";
+                IsPlaying = false;
+                PlayingFrame = null;
+                RequestFrame();
             }
         }
     }
@@ -399,20 +422,27 @@ public sealed partial class EditorSession : ObservableObject
         PositionLabel = Stamp(value);
         if (_zoom > 0 && (value < ZoomStart || value > ZoomEnd))
             SetZoom(_zoom);
-        if (!_restoring && !_settingPlaybackPosition && _source is { } source && !Busy)
+        if (!_restoring && !_settingPlaybackPosition && !Busy)
         {
-            if (_playing)
-                StopMedia();
-            _ = SeekAsync(source, Math.Max(0, Math.Min(value, source.Duration - 0.05)));
+            StopMedia();
+            RequestFrame();
         }
     }
 
     internal void StopMedia()
     {
         _seek?.Cancel();
-        _playback?.Cancel();
-        _playing = false;
-        PlayLabel = "Воспроизвести";
+        var playback = _playback;
+        _playback = null;
+        playback?.Cancel();
+        IsPlaying = false;
+        PlayingFrame = null;
+    }
+
+    private void RequestFrame()
+    {
+        if (_source is { } source)
+            _ = SeekAsync(source, Math.Clamp(Position, 0, Math.Max(0, source.Duration - 0.04)));
     }
 
     private async Task SeekAsync(SourceVideo source, double position)
@@ -448,8 +478,47 @@ public sealed partial class EditorSession : ObservableObject
         ZoomEnd = start + span;
     }
 
-    [RelayCommand] private void MarkStart() => ClipStart = Stamp(Position);
-    [RelayCommand] private void MarkEnd() => ClipEnd = Stamp(Position);
+    [RelayCommand] private void MarkStart()
+    {
+        if (Position < Duration)
+            SetClip(Position, TryGetClip(out _, out double end) && end > Position ? end : Duration);
+    }
+
+    [RelayCommand] private void MarkEnd()
+    {
+        if (Position > 0)
+            SetClip(TryGetClip(out double start, out _) && start < Position ? start : 0, Position);
+    }
+
+    [RelayCommand] private void SelectWholeRecording() => SetClip(0, Duration);
+
+    internal void SetClip(double start, double end)
+    {
+        ClipStart = Stamp(Math.Clamp(start, 0, Duration));
+        ClipEnd = Stamp(Math.Clamp(end, 0, Duration));
+    }
+
+    internal bool TryGetClip(out double start, out double end)
+    {
+        start = end = 0;
+        try
+        {
+            start = ParseTime(ClipStart);
+            end = ParseTime(ClipEnd);
+            if (end > Duration + 0.0005)
+                return false;
+            end = Math.Min(end, Duration);
+            return start < end;
+        }
+        catch (FormatException) { return false; }
+    }
+
+    partial void OnClipStartChanged(string value) => RefreshClipDuration();
+    partial void OnClipEndChanged(string value) => RefreshClipDuration();
+    partial void OnDurationChanged(double value) => RefreshClipDuration();
+
+    private void RefreshClipDuration() =>
+        ClipDuration = TryGetClip(out double start, out double end) ? $"Длина {Stamp(end - start)}" : "";
 
     internal static string Stamp(double seconds)
     {

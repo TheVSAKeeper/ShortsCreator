@@ -14,7 +14,7 @@ public sealed class SceneSurface : FrameworkElement
         if (Session is not { } session)
             return;
         drawingContext.PushClip(new RectangleGeometry(new(RenderSize)));
-        SceneDrawing.Draw(drawingContext, session.Profile, session.Frame, session.SelectedLayer, session.Caption);
+        SceneDrawing.Draw(drawingContext, session.Profile, session.PreviewFrame, session.SelectedLayer, session.Caption);
         drawingContext.Pop();
     }
 

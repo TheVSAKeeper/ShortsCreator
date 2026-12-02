@@ -42,28 +42,6 @@ internal static class VideoSource
         return bitmap;
     }
 
-    public static Task PlayAsync(SourceVideo source, double position, Action<BitmapSource, double> next, CancellationToken token)
-    {
-        const int framesPerSecond = 15;
-        const int previewWidth = 960;
-        int width = Math.Min(previewWidth, source.Width);
-        int height = Math.Max(2, (int)Math.Round(source.Height * (double)width / source.Width));
-        int stride = width * 4;
-        return RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-ss", Number(position), "-re", "-noautorotate", "-i", source.Path,
-            "-map", "0:v:0", "-an", "-vf", $"fps={framesPerSecond},scale={width}:{height}",
-            "-f", "rawvideo", "-pix_fmt", "bgra", "-threads", "1", "pipe:1"], async output =>
-        {
-            var pixels = new byte[checked(stride * height)];
-            int frame = 0;
-            while (await output.ReadAtLeastAsync(pixels, pixels.Length, false, token) == pixels.Length)
-            {
-                var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
-                bitmap.Freeze();
-                next(bitmap, Math.Min(source.Duration, position + frame++ / (double)framesPerSecond));
-            }
-        }, token);
-    }
-
     public static async Task ExportAsync(SourceVideo source, ShortsProfile profile, string caption,
         double start, double end, string destination, CancellationToken token)
     {

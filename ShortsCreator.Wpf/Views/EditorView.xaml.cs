@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -16,7 +17,8 @@ public partial class EditorView : UserControl, IView<EditorSession>
     private Drag? _drag;
     private bool _restoring;
 
-    private sealed record Drag(ShortsProfile Original, Point Start, int Horizontal, int Vertical);
+    private sealed record Drag(ShortsProfile Original, Point Start, int Horizontal, int Vertical,
+        bool IsSource = false, Rect? CaptionPanel = null);
 
     public EditorView()
     {
@@ -31,10 +33,14 @@ public partial class EditorView : UserControl, IView<EditorSession>
         if (DataContext is not EditorSession session || _session is not null)
             return;
         _session = Preview.Session = session;
+        Original.Session = Overview.Session = Detail.Session = session;
         session.PropertyChanged += OnSessionChanged;
         session.ReadLibrary();
         RefreshValues();
         Preview.InvalidateVisual();
+        Original.InvalidateVisual();
+        Overview.InvalidateVisual();
+        Detail.InvalidateVisual();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -43,6 +49,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
         if (_session is not null)
             _session.PropertyChanged -= OnSessionChanged;
         _session = Preview.Session = null;
+        Original.Session = Overview.Session = Detail.Session = null;
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
@@ -53,8 +60,18 @@ public partial class EditorView : UserControl, IView<EditorSession>
                 RefreshValues();
         }
         if (e.PropertyName is nameof(EditorSession.Profile) or nameof(EditorSession.SelectedLayer) or
-            nameof(EditorSession.Caption) or nameof(EditorSession.Frame))
+            nameof(EditorSession.Caption) or nameof(EditorSession.Frame) or nameof(EditorSession.PlayingFrame))
+        {
             Preview.InvalidateVisual();
+            Original.InvalidateVisual();
+        }
+        if (e.PropertyName is nameof(EditorSession.Position) or nameof(EditorSession.Duration) or
+            nameof(EditorSession.ZoomStart) or nameof(EditorSession.ZoomEnd) or nameof(EditorSession.ClipStart) or
+            nameof(EditorSession.ClipEnd) or nameof(EditorSession.HasVideo))
+        {
+            Overview.InvalidateVisual();
+            Detail.InvalidateVisual();
+        }
     }
 
     private void RefreshValues()
@@ -144,7 +161,7 @@ public partial class EditorView : UserControl, IView<EditorSession>
     {
         var layers = session.Profile.Layers.ToArray();
         int index = session.SelectedLayer;
-        int other = index + int.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture);
+        int other = index + int.Parse((string)((MenuItem)sender).Tag, CultureInfo.InvariantCulture);
         if (index < 0 || other < 0 || other >= layers.Length)
             return;
         (layers[index], layers[other]) = (layers[other], layers[index]);
@@ -171,7 +188,45 @@ public partial class EditorView : UserControl, IView<EditorSession>
         }));
 
     private void OnZoom(object sender, RoutedEventArgs e) =>
-        _session?.SetZoom(double.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture));
+        _session?.SetZoom(double.Parse((string)((MenuItem)sender).Tag, CultureInfo.InvariantCulture));
+
+    private void OnLayerVisibility(object sender, RoutedEventArgs e)
+    {
+        if (_restoring)
+            return;
+        Edit(session =>
+        {
+            if (session.SelectedLayer < 0)
+                return;
+            var layers = session.Profile.Layers.ToArray();
+            layers[session.SelectedLayer] = layers[session.SelectedLayer] with { Visible = LayerVisible.IsChecked == true };
+            session.Update(session.Profile with { Layers = layers });
+        });
+    }
+
+    private void OnSourceDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_session is not { CanEditTimeline: true, SelectedLayer: >= 0 } session)
+            return;
+        var profile = session.Profile;
+        var point = SourcePoint(e.GetPosition(Original), profile);
+        var box = SceneDrawing.ToRect(profile.Layers[session.SelectedLayer].Crop);
+        double grip = Math.Min(profile.SourceWidth, profile.SourceHeight) / 35d;
+        int horizontal = NearEdge(point.X, box.Left, box.Right, grip);
+        int vertical = NearEdge(point.Y, box.Top, box.Bottom, grip);
+        if (!box.Contains(point) && (horizontal == 0 || vertical == 0))
+            return;
+        Original.Focus();
+        if (Original.CaptureMouse())
+        {
+            _drag = new(profile, point, horizontal, vertical, IsSource: true);
+            session.IsMoving = true;
+        }
+        e.Handled = true;
+    }
+
+    private Point SourcePoint(Point point, ShortsProfile profile) =>
+        new(point.X * profile.SourceWidth / Original.ActualWidth, point.Y * profile.SourceHeight / Original.ActualHeight);
 
     private void OnPreviewDown(object sender, MouseButtonEventArgs e)
     {
@@ -179,6 +234,17 @@ public partial class EditorView : UserControl, IView<EditorSession>
             return;
         var profile = session.Profile;
         var point = e.GetPosition(Preview);
+        if (SceneDrawing.MeasureCaption(profile, session.Caption) is { } caption && caption.Panel.Contains(point))
+        {
+            Preview.Focus();
+            if (Preview.CaptureMouse())
+            {
+                _drag = new(profile, point, 0, 0, CaptionPanel: caption.Panel);
+                session.IsMoving = true;
+            }
+            e.Handled = true;
+            return;
+        }
         int selected = session.SelectedLayer;
         double grip = Math.Min(profile.OutputWidth, profile.OutputHeight) / 45d;
         int horizontal = 0, vertical = 0;
@@ -206,10 +272,39 @@ public partial class EditorView : UserControl, IView<EditorSession>
 
     private void OnPreviewMove(object sender, MouseEventArgs e)
     {
-        if (_drag is not { } drag || _session is not { } session || session.SelectedLayer < 0)
+        if (_drag is not { } drag || _session is not { } session)
+            return;
+        if (drag.CaptionPanel is { } panel)
+        {
+            var movement = e.GetPosition(Preview) - drag.Start;
+            if (movement.LengthSquared == 0)
+                return;
+            session.Profile = drag.Original with
+            {
+                Caption = drag.Original.Caption with
+                {
+                    X = (int)Math.Clamp(panel.X + movement.X, 0, drag.Original.OutputWidth - panel.Width),
+                    Y = (int)Math.Clamp(panel.Y + movement.Y, 0, drag.Original.OutputHeight - panel.Height),
+                },
+            };
+            return;
+        }
+        if (session.SelectedLayer < 0)
             return;
         var layer = drag.Original.Layers[session.SelectedLayer];
         var box = layer.Layout;
+        if (drag.IsSource)
+        {
+            var area = layer.Crop;
+            var movement = SourcePoint(e.GetPosition(Original), drag.Original) - drag.Start;
+            int x = (int)Math.Round(movement.X), y = (int)Math.Round(movement.Y);
+            var adjusted = drag.Horizontal == 0 && drag.Vertical == 0
+                ? MoveBox(area, x, y, drag.Original.SourceWidth, drag.Original.SourceHeight)
+                : Resize(area, x, y, drag.Horizontal, drag.Vertical, drag.Original.SourceWidth,
+                    drag.Original.SourceHeight, keepRatio: false);
+            session.PreviewLayer(box, adjusted);
+            return;
+        }
         var delta = e.GetPosition(Preview) - drag.Start;
         int dx = (int)Math.Round(delta.X), dy = (int)Math.Round(delta.Y);
         if (drag.Horizontal == 0)
@@ -253,7 +348,10 @@ public partial class EditorView : UserControl, IView<EditorSession>
         _drag = null;
         session.IsMoving = false;
         session.DragFinished(drag.Original, commit);
-        Preview.ReleaseMouseCapture();
+        if (drag.IsSource)
+            Original.ReleaseMouseCapture();
+        else
+            Preview.ReleaseMouseCapture();
         RefreshValues();
     }
 
@@ -275,8 +373,27 @@ public partial class EditorView : UserControl, IView<EditorSession>
             session.MarkStartCommand.Execute(null);
         else if (e.Key == Key.O && session.HasVideo)
             session.MarkEndCommand.Execute(null);
-        else if (e.Key == Key.Space && Preview.IsKeyboardFocused && session.HasVideo)
-            session.TogglePlaybackCommand.Execute(null);
+        else if (e.Key == Key.Space && session.CanEditTimeline &&
+            e.OriginalSource is not (ButtonBase or MenuItem or ListBoxItem))
+        {
+            if (!e.IsRepeat)
+                session.TogglePlaybackCommand.Execute(null);
+        }
+        else if (Original.IsKeyboardFocused && session.CanEditTimeline && session.SelectedLayer >= 0 &&
+            e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            var profile = session.Profile;
+            var layers = profile.Layers.ToArray();
+            var layer = layers[session.SelectedLayer];
+            int dx = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0;
+            int dy = e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0;
+            var crop = MoveBox(layer.Crop, dx, dy, profile.SourceWidth, profile.SourceHeight);
+            if (crop != layer.Crop)
+            {
+                layers[session.SelectedLayer] = layer with { Crop = crop };
+                session.Update(profile with { Layers = layers });
+            }
+        }
         else if (Preview.IsKeyboardFocused && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
         {
             if (session.SelectedLayer < 0)
@@ -322,6 +439,9 @@ public partial class EditorView : UserControl, IView<EditorSession>
 
     private static int NearEdge(double value, double first, double last, double grip) =>
         Math.Abs(value - first) <= grip ? -1 : Math.Abs(value - last) <= grip ? 1 : 0;
+
+    private static SceneBox MoveBox(SceneBox box, int dx, int dy, int width, int height) =>
+        box with { X = Math.Clamp(box.X + dx, 0, width - box.Width), Y = Math.Clamp(box.Y + dy, 0, height - box.Height) };
 
     private static SceneBox Resize(SceneBox box, int dx, int dy, int xSide, int ySide,
         int frameWidth, int frameHeight, bool keepRatio)

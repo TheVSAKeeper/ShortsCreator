@@ -13,6 +13,25 @@ namespace ShortsCreator.Wpf.Tests;
 public sealed class EditorStateTests
 {
     [Test]
+    [Arguments("00:00:02.500", "5,75", 8.0, true, 2.5, 5.75)]
+    [Arguments("1", "3.334", 3.3336, true, 1.0, 3.3336)]
+    [Arguments("0", "9", 8.0, false, 0.0, 9.0)]
+    [Arguments("4", "3", 8.0, false, 4.0, 3.0)]
+    public async Task PlaybackAndExportUseTheSameValidatedRange(string from, string to, double duration,
+        bool valid, double start, double end)
+    {
+        var editor = new EditorSession(new SceneLibrary(Path.GetTempPath()), NullLogger<EditorSession>.Instance)
+        {
+            Duration = duration,
+            ClipStart = from,
+            ClipEnd = to,
+        };
+        await Assert.That(editor.TryGetClip(out double actualStart, out double actualEnd)).IsEqualTo(valid);
+        await Assert.That(actualStart).IsEqualTo(start);
+        await Assert.That(actualEnd).IsEqualTo(end);
+    }
+
+    [Test]
     public async Task DragCommitsOneUndoStepAndPreservesSelectedLayer()
     {
         var editor = new EditorSession(new SceneLibrary(Path.GetTempPath()), NullLogger<EditorSession>.Instance)
